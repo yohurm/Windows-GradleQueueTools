@@ -1,5 +1,3 @@
-#![windows_subsystem = "windows"]
-
 use eframe::egui::{self, Align, FontData, FontDefinitions, FontFamily, Layout, RichText, ViewportBuilder};
 use gradle_queue::{
     cancel_item, find_gradlew, heuristic_gradle_tasks, hook_installed, hook_path, install_hook,
@@ -16,7 +14,7 @@ use std::time::{Duration, Instant};
 
 const CREATE_NEW_CONSOLE: u32 = 0x00000010;
 
-fn main() -> eframe::Result<()> {
+pub fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_inner_size([820.0, 760.0])
@@ -24,7 +22,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "gradle-queue-ui",
+        "gradle-queue",
         options,
         Box::new(|cc| {
             install_cjk_fonts(&cc.egui_ctx);
@@ -165,7 +163,7 @@ impl QueueApp {
             return;
         }
         let exe = match std::env::current_exe() {
-            Ok(path) => path.with_file_name("gradle-queue.exe"),
+            Ok(path) => path,
             Err(err) => {
                 self.status = err.to_string();
                 return;
@@ -177,6 +175,8 @@ impl QueueApp {
         }
         let mut cmd = Command::new(exe);
         cmd.arg("run")
+            .arg("--mode")
+            .arg(self.mode.as_str())
             .arg("-p")
             .arg(&project)
             .arg("--java-home-var")

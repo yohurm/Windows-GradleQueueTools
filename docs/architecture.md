@@ -4,30 +4,32 @@
 
 不使用 PowerShell 宿主，不常驻 Windows 服务。锁由内核在进程退出时释放。
 
+发布物只有一个 `gradle-queue.exe`：无参数打开窗口；`run` / `status` / `config` / hook 子命令给 Agent 和终端。AI 走的是同一二进制里的 `run` 模块，不是第二份 exe。
+
 ```text
-L4  UI        gradle-queue-ui.exe（窗口子系统，无控制台）
-L3  Init 钩子  Groovy + Java FileChannel.lock（进程内加锁，不拉子进程）
-L2  CLI       gradle-queue.exe run（控制台子系统，复用当前终端）
+L3  入口      gradle-queue.exe
+              无参数 → 窗口
+              run    → invoke() 登记队列、占槽、启动 Gradle
+L2  Init 钩子  仅拦截直接运行的 gradlew（WINDOWS_GRADLE_QUEUE_HELD=1 则跳过）
 L1  配置/文案  config.json + 中/英 locale（默认 zh）
-L0  槽位锁     LockFileEx / FileLock，与元数据 JSON 分离
+L0  槽位 + 队列  slot-N.lock / slot-N.json + queue.json（同一协议）
 ```
 
-依赖只能向下：L4 调 L1/L0，L3/L2 调 L0/L1。锁协议只在 L0，Rust 与 Groovy 必须使用同一套文件与锁范围。
+依赖只能向下。锁协议只在 L0。Rust `invoke()` 是主路径；Groovy 钩子只覆盖「有人绕过本工具直接跑 wrapper」的情况，文件格式必须与 Rust 一致。
 
-## L0 槽位锁
+## L0 槽位锁与作业队列
 
-目录：`%LOCALAPPDATA%\WindowsGradleQueueTools\slots`
-
-每个槽两位文件：
+目录：`%LOCALAPPDATA%\WindowsGradleQueueTools`
 
 | 文件 | 作用 |
 |------|------|
-| `slot-N.lock` | 内核独占锁。Java `lock(0, Long.MAX_VALUE)` 与 Rust `LockFileEx` 使用同一范围（low=`0xFFFFFFFF`，high=`0x7FFFFFFF`） |
-| `slot-N.json` | 展示用元数据：`pid`、`startedUtc`、`projectDir`、`mode`。不作为锁 |
+| `slots\slot-N.lock` | 内核独占锁。Java `lock(0, Long.MAX_VALUE)` 与 Rust `LockFileEx` 使用同一范围（low=`0xFFFFFFFF`，high=`0x7FFFFFFF`） |
+| `slots\slot-N.json` | 展示用元数据：`pid`、`startedUtc`、`projectDir`、`mode`、`currentTask`。不作为锁 |
+| `queue.json` + `queue.lock` | 有序作业表。串行时只有队首 waiting 项可以占槽；UI 与 `run` 共用 |
 
-持锁进程必须一直打开 `.lock` 的文件句柄。进程被杀后内核释放锁；其它等待者可在一秒内获得槽位。过期 JSON 在下次探测到锁空闲时删除。
+持锁进程必须一直打开 `.lock` 的文件句柄。进程被杀后内核释放锁；其它等待者可在一秒内获得槽位。过期 JSON 在下次探测到锁空闲时删除。`queue.json` 里 pid 已死的项在下次加锁读写时剔除。
 
-- 串行：按 0..N-1 顺序占满全部槽（避免交叉死锁）
+- 串行：按 0..N-1 顺序占满全部槽（避免交叉死锁）；同时必须是 `queue.json` 中第一个未取消的 waiting 项
 - 并行：占第一个空闲槽
 - 探测：对 `.lock` 做非阻塞 `tryLock`；成功即空闲并立刻释放
 
@@ -47,50 +49,49 @@ L0  槽位锁     LockFileEx / FileLock，与元数据 JSON 分离
 }
 ```
 
-`locale` 为 `zh`（默认）或 `en`。CLI 日志、UI、钩子提示都读这一项；UI 可即时切换并写回配置。
+`locale` 为 `zh`（默认）或 `en`。日志、UI、钩子提示都读这一项；UI 可即时切换并写回配置。
 
 JDK：Process → User → Machine 环境变量，展开 `REG_EXPAND_SZ`，校验 `bin\java.exe`。
 
-## L2 CLI
-
-`gradle-queue.exe`：控制台程序，在调用方终端输出，不另开窗口。
-
-- 未安装 L3：本进程 Enter 槽位，把 `gradlew.bat` 放进 Job Object（`KILL_ON_JOB_CLOSE`），结束时 Drop 释放锁
-- 已安装 L3：只设 `JAVA_HOME` 并启动 wrapper，设 `WINDOWS_GRADLE_QUEUE_HELD=1`，避免双重占槽
-
-## L3 Gradle init 钩子（可选）
+## L2 Gradle init 钩子（可选）
 
 安装后：`%GRADLE_USER_HOME%\init.d\windows-gradle-queue.gradle`
 
-任意 `gradlew.bat` 都会进钩子：
+任意 **直接** 运行的 `gradlew.bat` 都会进钩子：
 
 1. 本机没有工具目录 / 配置 → 直接 return
-2. 已有 `WINDOWS_GRADLE_QUEUE_HELD=1` → return
-3. 否则在 **当前 Gradle JVM** 内对 `.lock` 做 `FileChannel.tryLock`，`buildFinished` 再释放
+2. 已有 `WINDOWS_GRADLE_QUEUE_HELD=1` → return（`run` 已经占槽）
+3. 已有 `WINDOWS_GRADLE_QUEUE_SKIP=1` → return（任务扫描）
+4. 否则在当前 Gradle JVM 内登记 `queue.json`，对 `.lock` 做 `FileChannel.tryLock`，`buildFinished` 再释放
 
-卸载 = 删除该 init 文件。钩子不启动 PowerShell / 额外 exe，因此不会弹出控制台窗口。
+卸载 = 删除该 init 文件。钩子不启动额外 exe。
 
-限制：Gradle 进程此时已经起来，钩子只排队，不能改已经选定的 JDK。
+限制：Gradle 进程此时已经起来，钩子只排队，不能改已经选定的 JDK。因此 Agent 应走 `gradle-queue.exe run`，在 JVM 起来之前等待。
 
-## L4 UI
+## L3 单一入口
 
-`gradle-queue-ui.exe` 编译为 Windows 窗口子系统：双击只有界面，没有黑框。
+`gradle-queue.exe` 编译为 Windows 窗口子系统：双击只有界面，没有黑框。从终端调用子命令时 `AttachConsole` 接到当前控制台。
 
-只做：刷新 L0、读写 L1（含语言）、安装/卸载 L3。不启动编译。
+- `run`：本进程登记队列、Enter 槽位，把 `gradlew.bat` 放进 Job Object（`KILL_ON_JOB_CLOSE`），并设 `WINDOWS_GRADLE_QUEUE_HELD=1`。结束时 Drop 释放锁并从队列移除。
+- 窗口：刷新 L0、读写 L1、安装/卸载钩子；入队则再拉起 **同一个 exe** 的 `run`（锁由 worker 进程持有，关掉窗口不会丢掉槽位）。
 
 ## 目录
 
 ```text
 src/lib.rs
-src/lock.rs          L0
+src/main.rs          无参数 → UI；有参数 → CLI
+src/cli.rs
+src/ui.rs
+src/console.rs
+src/lock.rs          L0 槽位
+src/queue.rs         L0 作业表
+src/job.rs           Job Object
 src/config.rs        L1
 src/i18n.rs          L1 文案
 src/paths.rs
 src/envjava.rs
-src/hook.rs          L3 安装
-src/run.rs           L2
-src/bin/gradle_queue.rs
-src/bin/gradle_queue_ui.rs
+src/hook.rs          L2 安装
+src/run.rs           invoke()
 init.d/windows-gradle-queue.gradle.template
 config/config.example.json
 GradleQueueUI.cmd

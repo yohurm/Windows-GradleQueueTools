@@ -1,13 +1,14 @@
+use crate::config::QueueMode;
 use crate::paths;
 use crate::process;
+use crate::stamp;
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::windows::io::AsRawHandle;
+use std::path::Path;
 use windows_sys::Win32::Foundation::{GetLastError, HANDLE};
-use windows_sys::Win32::Storage::FileSystem::{
-    LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK,
-};
+use windows_sys::Win32::Storage::FileSystem::{LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK};
 use windows_sys::Win32::System::IO::OVERLAPPED;
 
 const LOCK_LOW: u32 = 0xFFFFFFFF;
@@ -44,6 +45,28 @@ impl QueueItem {
 pub struct JobQueue {
     #[serde(default)]
     pub items: Vec<QueueItem>,
+}
+
+pub enum QueuePoll {
+    Gone,
+    Cancelled,
+    Active { may_acquire: bool, gradle_args: String },
+}
+
+pub struct QueueGuard {
+    id: String,
+}
+
+impl QueueGuard {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl Drop for QueueGuard {
+    fn drop(&mut self) {
+        let _ = unregister(&self.id);
+    }
 }
 
 fn open_lock() -> io::Result<File> {
@@ -121,6 +144,78 @@ fn with_queue<T>(f: impl FnOnce(&mut JobQueue) -> T) -> anyhow::Result<T> {
 
 pub fn snapshot_queue() -> anyhow::Result<Vec<QueueItem>> {
     with_queue(|q| q.items.clone())
+}
+
+pub fn register(
+    project_dir: &Path,
+    gradle_args: &str,
+    mode: QueueMode,
+) -> anyhow::Result<QueueGuard> {
+    let pid = std::process::id();
+    let id = format!("{}-{}", pid, stamp::unix_millis());
+    let item = QueueItem {
+        id: id.clone(),
+        pid,
+        project_dir: project_dir.to_string_lossy().into_owned(),
+        gradle_args: gradle_args.trim().to_string(),
+        mode: mode.as_str().to_string(),
+        state: "waiting".into(),
+        current_task: String::new(),
+        created_utc: stamp::utc_now(),
+        cancel_requested: false,
+    };
+    with_queue(|q| {
+        q.items.retain(|existing| existing.pid != pid);
+        q.items.push(item);
+    })?;
+    Ok(QueueGuard { id })
+}
+
+pub fn poll(id: &str, mode: QueueMode) -> anyhow::Result<QueuePoll> {
+    with_queue(|q| {
+        let Some(item) = q.items.iter().find(|i| i.id == id) else {
+            return QueuePoll::Gone;
+        };
+        if item.cancel_requested {
+            return QueuePoll::Cancelled;
+        }
+        let gradle_args = item.gradle_args.clone();
+        let may_acquire = match mode {
+            QueueMode::Serial => q
+                .items
+                .iter()
+                .find(|i| i.is_waiting() && !i.cancel_requested)
+                .map(|head| head.id == id)
+                .unwrap_or(false),
+            QueueMode::Parallel => true,
+        };
+        QueuePoll::Active {
+            may_acquire,
+            gradle_args,
+        }
+    })
+}
+
+pub fn mark_running(id: &str) -> anyhow::Result<()> {
+    with_queue(|q| {
+        if let Some(item) = q.items.iter_mut().find(|i| i.id == id) {
+            item.state = "running".into();
+        }
+    })
+}
+
+pub fn set_current_task(id: &str, task: &str) -> anyhow::Result<()> {
+    with_queue(|q| {
+        if let Some(item) = q.items.iter_mut().find(|i| i.id == id) {
+            item.current_task = task.to_string();
+        }
+    })
+}
+
+fn unregister(id: &str) -> anyhow::Result<()> {
+    with_queue(|q| {
+        q.items.retain(|i| i.id != id);
+    })
 }
 
 pub fn cancel_item(id: &str) -> anyhow::Result<Option<QueueItem>> {

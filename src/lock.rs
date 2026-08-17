@@ -1,12 +1,12 @@
-use crate::config::{QueueConfig, QueueMode};
+use crate::config::QueueMode;
 use crate::i18n::{self, Locale};
 use crate::paths;
+use crate::stamp;
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Foundation::{GetLastError, HANDLE};
 use windows_sys::Win32::Storage::FileSystem::{
     LockFileEx, UnlockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
@@ -119,26 +119,29 @@ fn try_lock(file: &File) -> io::Result<bool> {
     }
 }
 
-fn write_meta(path: &Path, pid: u32, project_dir: &Path, mode: QueueMode) -> io::Result<()> {
-    let started = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = started.as_secs();
+fn write_meta(
+    path: &Path,
+    pid: u32,
+    project_dir: &Path,
+    mode: QueueMode,
+    current_task: &str,
+) -> io::Result<()> {
     let meta = SlotMeta {
         pid,
-        started_utc: format!("{secs}"),
+        started_utc: stamp::utc_now(),
         project_dir: project_dir.to_string_lossy().into_owned(),
         mode: mode.as_str().to_string(),
-        current_task: String::new(),
+        current_task: current_task.to_string(),
     };
     std::fs::write(path, serde_json::to_vec(&meta).unwrap_or_default())
 }
 
-fn try_acquire(
+fn try_lock_slots(
     mode: QueueMode,
     max_parallel: u32,
     owner_pid: u32,
     project_dir: &Path,
+    current_task: &str,
 ) -> anyhow::Result<Option<Vec<LockedSlot>>> {
     let root = paths::slot_root();
     std::fs::create_dir_all(&root)?;
@@ -154,7 +157,7 @@ fn try_acquire(
                     return Ok(None);
                 }
                 let meta = meta_path(&root, i);
-                write_meta(&meta, owner_pid, project_dir, mode)?;
+                write_meta(&meta, owner_pid, project_dir, mode, current_task)?;
                 taken.push(LockedSlot {
                     _index: i,
                     file,
@@ -168,7 +171,7 @@ fn try_acquire(
                 let file = open_lock_file(&lock_path(&root, i))?;
                 if try_lock(&file)? {
                     let meta = meta_path(&root, i);
-                    write_meta(&meta, owner_pid, project_dir, mode)?;
+                    write_meta(&meta, owner_pid, project_dir, mode, current_task)?;
                     return Ok(Some(vec![LockedSlot {
                         _index: i,
                         file,
@@ -181,46 +184,19 @@ fn try_acquire(
     }
 }
 
-pub fn acquire(
+pub fn try_acquire(
     mode: QueueMode,
-    config: &QueueConfig,
+    max_parallel: u32,
     owner_pid: u32,
     project_dir: &Path,
     locale: Locale,
-) -> anyhow::Result<SlotGuard> {
-    let deadline = Instant::now() + Duration::from_secs(u64::from(config.wait_minutes) * 60);
-    let mut logged = false;
-    loop {
-        if let Some(slots) = try_acquire(mode, config.max_parallel, owner_pid, project_dir)? {
-            i18n::log(
-                locale,
-                "acquired",
-                &format!(
-                    "mode={} ownerPid={owner_pid} project={}",
-                    mode.as_str(),
-                    project_dir.display()
-                ),
-            );
-            return Ok(SlotGuard { slots, locale });
-        }
-        if Instant::now() >= deadline {
-            anyhow::bail!("{}", i18n::t(locale, "error_timeout"));
-        }
-        if !logged {
-            i18n::log(
-                locale,
-                "wait_slots",
-                &format!(
-                    "mode={} maxParallel={} timeout={}m",
-                    mode.as_str(),
-                    config.max_parallel,
-                    config.wait_minutes
-                ),
-            );
-            logged = true;
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    current_task: &str,
+) -> anyhow::Result<Option<SlotGuard>> {
+    Ok(
+        try_lock_slots(mode, max_parallel, owner_pid, project_dir, current_task)?.map(|slots| {
+            SlotGuard { slots, locale }
+        }),
+    )
 }
 
 pub fn snapshot(max_parallel: u32) -> anyhow::Result<Vec<SlotView>> {

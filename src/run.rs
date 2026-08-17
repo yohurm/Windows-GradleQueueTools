@@ -1,10 +1,12 @@
 use crate::config::{QueueConfig, QueueMode};
 use crate::envjava;
-use crate::hook;
 use crate::i18n::{self, Locale};
+use crate::job;
 use crate::lock;
+use crate::queue::{self, QueuePoll};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
+use std::time::{Duration, Instant};
 
 pub fn find_gradlew(start: &Path) -> Option<PathBuf> {
     let mut dir = start.to_path_buf();
@@ -26,6 +28,13 @@ pub fn find_gradlew(start: &Path) -> Option<PathBuf> {
 fn strip_unc(path: PathBuf) -> PathBuf {
     let s = path.to_string_lossy();
     PathBuf::from(s.trim_start_matches(r"\\?\"))
+}
+
+fn split_args(raw: &str) -> Vec<String> {
+    raw.split_whitespace()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect()
 }
 
 pub fn invoke(
@@ -76,20 +85,82 @@ pub fn invoke(
         }
     };
 
-    let hook_on = hook::is_installed();
-    let _guard = if hook_on {
-        i18n::log(locale, "hook_skip", "");
-        std::env::set_var("WINDOWS_GRADLE_QUEUE_MODE", mode.as_str());
-        None
-    } else {
-        Some(lock::acquire(
-            mode,
-            &config,
-            std::process::id(),
-            &repo_root,
-            locale,
-        )?)
+    let args_text = gradle_args.join(" ");
+    let ticket = queue::register(&repo_root, &args_text, mode)?;
+    let deadline = Instant::now() + Duration::from_secs(u64::from(config.wait_minutes) * 60);
+    let mut logged = false;
+    let mut live_args = gradle_args.clone();
+    let owner_pid = std::process::id();
+
+    let _slots = loop {
+        match queue::poll(ticket.id(), mode)? {
+            QueuePoll::Gone | QueuePoll::Cancelled => {
+                i18n::log(locale, "error_cancelled", "");
+                return Ok(1);
+            }
+            QueuePoll::Active {
+                may_acquire,
+                gradle_args: updated,
+            } => {
+                let parsed = split_args(&updated);
+                if !parsed.is_empty() {
+                    live_args = parsed;
+                }
+                if may_acquire {
+                    if let Some(guard) = lock::try_acquire(
+                        mode,
+                        config.max_parallel,
+                        owner_pid,
+                        &repo_root,
+                        locale,
+                        &live_args.join(" "),
+                    )? {
+                        queue::mark_running(ticket.id())?;
+                        let _ = queue::set_current_task(ticket.id(), &live_args.join(" "));
+                        i18n::log(
+                            locale,
+                            "acquired",
+                            &format!(
+                                "mode={} ownerPid={owner_pid} project={}",
+                                mode.as_str(),
+                                repo_root.display()
+                            ),
+                        );
+                        break guard;
+                    }
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            i18n::log(locale, "error_timeout", "");
+            anyhow::bail!("{}", i18n::t(locale, "error_timeout"));
+        }
+        if !logged {
+            i18n::log(
+                locale,
+                "wait_slots",
+                &format!(
+                    "mode={} maxParallel={} timeout={}m",
+                    mode.as_str(),
+                    config.max_parallel,
+                    config.wait_minutes
+                ),
+            );
+            logged = true;
+        }
+        std::thread::sleep(Duration::from_secs(1));
     };
+
+    if mode == QueueMode::Parallel
+        && !live_args
+            .iter()
+            .any(|a| a == "--no-daemon" || a == "--daemon")
+    {
+        live_args.push("--no-daemon".into());
+    }
+
+    std::env::set_var("WINDOWS_GRADLE_QUEUE_HELD", "1");
+    std::env::set_var("WINDOWS_GRADLE_QUEUE_MODE", mode.as_str());
 
     i18n::log(
         locale,
@@ -101,14 +172,7 @@ pub fn invoke(
         ),
     );
 
-    let mut gradle_args = gradle_args;
-    if mode == QueueMode::Parallel
-        && !gradle_args.iter().any(|a| a == "--no-daemon" || a == "--daemon")
-    {
-        gradle_args.push("--no-daemon".into());
-    }
-
-    let status = spawn_gradlew(&wrapper, &repo_root, &java_home, &gradle_args)?;
+    let status = spawn_gradlew(&wrapper, &repo_root, &java_home, &live_args)?;
     let code = status.code().unwrap_or(1);
     i18n::log(locale, "gradlew_exit", &format!("exit={code}"));
     Ok(code)
@@ -124,13 +188,22 @@ fn spawn_gradlew(
         "{java_home}\\bin;{}",
         std::env::var("PATH").unwrap_or_default()
     );
-    let status = Command::new("cmd.exe")
+    let job = job::JobGuard::new()?;
+    let mut child = Command::new("cmd.exe")
         .arg("/c")
         .arg(wrapper)
         .args(gradle_args)
         .current_dir(repo_root)
         .env("JAVA_HOME", java_home)
         .env("PATH", path)
-        .status()?;
+        .env("WINDOWS_GRADLE_QUEUE_HELD", "1")
+        .spawn()?;
+    if let Err(err) = job.assign(&child) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err);
+    }
+    let status = child.wait()?;
+    drop(job);
     Ok(status)
 }

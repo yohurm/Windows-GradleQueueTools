@@ -10,7 +10,7 @@ JDK 路径因机器而异，不能写进各业务仓库。各机已配置 `JAVA_
 
 ## 2. 目标
 
-1. Agent / 脚本编译 Android 工程时，调用 `gradle-queue.exe`，而不是直接跑仓库里的 `gradlew.bat`。
+1. Agent / 脚本编译 Android 工程时，调用 `gradle-queue.exe run`，而不是直接跑仓库里的 `gradlew.bat`。窗口与 Agent 共用这一个 exe。
 2. 默认串行：同一时刻全机只跑一套 Gradle。
 3. 可选有限并行：最多 N 套同时跑（默认 N=2）。
 4. 不写死盘符。Gradle 使用的 JDK 来自环境变量（默认 `JAVA_HOME_21`）。
@@ -53,10 +53,10 @@ JDK 路径因机器而异，不能写进各业务仓库。各机已配置 `JAVA_
 | F7 | 标准输出带 `[GradleQueue]` 前缀；语言随 `locale` | 必须 |
 | F8 | 退出码与 `gradlew` 一致 | 必须 |
 | F9 | 可选用户 init 钩子：已安装则拦截；未安装则完全不拦截 | 必须 |
-| F10 | 轻量 UI：槽位、配置、语言切换、安装与卸载钩子；无控制台窗口 | 必须 |
+| F10 | 轻量 UI：槽位、配置、语言切换、安装与卸载钩子；无控制台窗口。入队使用同一 exe 的 `run` | 必须 |
 
 ## 6. 约束
 
-- 仅 Windows。实现为 Rust 原生 exe + Groovy 钩子。
+- 仅 Windows。实现为一个 Rust 原生 exe + 可选 Groovy 钩子。
 - 配置在本工具目录 `config\config.json`。
 - 业务仓库继续用各自的 `gradlew` / Gradle Wrapper。

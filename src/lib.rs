@@ -2,12 +2,14 @@ mod config;
 mod envjava;
 mod hook;
 mod i18n;
+mod job;
 mod lock;
 mod paths;
 mod process;
 mod queue;
-mod tasks;
 mod run;
+mod stamp;
+mod tasks;
 
 pub use config::{QueueConfig, QueueMode};
 pub use envjava::resolve_java_home;

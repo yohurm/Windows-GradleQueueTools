@@ -9,14 +9,6 @@ publish = false
 name = "gradle_queue"
 path = "src/lib.rs"
 
-[[bin]]
-name = "gradle-queue"
-path = "src/bin/gradle_queue.rs"
-
-[[bin]]
-name = "gradle-queue-ui"
-path = "src/bin/gradle_queue_ui.rs"
-
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
@@ -29,8 +21,11 @@ windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_Console",
     "Win32_System_Environment",
     "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
 

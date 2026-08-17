@@ -1,5 +1,8 @@
 use clap::{Parser, Subcommand};
-use gradle_queue::{hook_installed, install_hook, snapshot, uninstall_hook, invoke, QueueConfig, QueueMode, Locale, t};
+use gradle_queue::{
+    hook_installed, install_hook, invoke, snapshot, uninstall_hook, Locale, QueueConfig, QueueMode,
+    t,
+};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -56,17 +59,16 @@ fn resolve_locale(cli: Option<&str>) -> Locale {
         .unwrap_or_default()
 }
 
-fn main() {
+pub fn main_cli() -> i32 {
     let cli = Cli::parse();
     let locale = resolve_locale(cli.locale.as_deref());
-    let code = match run(cli, locale) {
+    match run(cli, locale) {
         Ok(code) => code,
         Err(err) => {
             eprintln!("[GradleQueue] {err}");
             1
         }
-    };
-    std::process::exit(code);
+    }
 }
 
 fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {

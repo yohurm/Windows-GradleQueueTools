@@ -14,7 +14,7 @@ description: >-
 
 `D:\A_yoprogram\Github_Gallery\Windows-GradleQueueTools\target\release\gradle-queue.exe`
 
-默认串行。只有用户明确要求并行时才加 `--mode parallel`。
+无参数打开窗口。Agent 使用同一个 exe 的 `run` 子命令。默认串行。只有用户明确要求并行时才加 `--mode parallel`。
 
 ## 命令
 
@@ -34,3 +34,4 @@ D:\A_yoprogram\Github_Gallery\Windows-GradleQueueTools\target\release\gradle-que
 - 不要把 JDK 盘符路径写进业务仓库的 `gradle.properties`。
 - 不要在未说明的情况下开 `--mode parallel`。
 - 不要再调用旧的 `Invoke-GradleQueue.ps1`。
+- 不要调用已删除的 `gradle-queue-ui.exe`；窗口就是无参数的 `gradle-queue.exe`。
