@@ -1,0 +1,180 @@
+use clap::{Parser, Subcommand};
+use gradle_queue::{hook_installed, install_hook, snapshot, uninstall_hook, invoke, QueueConfig, QueueMode, Locale, t};
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(name = "gradle-queue")]
+#[command(about = "Windows Gradle 队列 / Machine-local Gradle queue")]
+struct Cli {
+    /// zh | en
+    #[arg(long, global = true)]
+    locale: Option<String>,
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Queue then run this repo's gradlew.bat
+    Run {
+        #[arg(long)]
+        mode: Option<String>,
+        #[arg(short = 'p', long = "project-dir")]
+        project_dir: Option<PathBuf>,
+        #[arg(long = "java-home-var")]
+        java_home_var: Option<String>,
+        #[arg(long = "wait-minutes")]
+        wait_minutes: Option<u32>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        gradle_args: Vec<String>,
+    },
+    Status,
+    Config {
+        #[arg(long = "max-parallel")]
+        max_parallel: Option<u32>,
+        #[arg(long = "wait-minutes")]
+        wait_minutes: Option<u32>,
+        #[arg(long = "java-home-var")]
+        java_home_var: Option<String>,
+        #[arg(long)]
+        mode: Option<String>,
+        #[arg(long = "set-locale")]
+        set_locale: Option<String>,
+    },
+    #[command(name = "install-hook")]
+    InstallHook,
+    #[command(name = "uninstall-hook")]
+    UninstallHook,
+}
+
+fn resolve_locale(cli: Option<&str>) -> Locale {
+    if let Some(raw) = cli {
+        return Locale::parse(raw);
+    }
+    QueueConfig::load()
+        .map(|c| c.locale)
+        .unwrap_or_default()
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let locale = resolve_locale(cli.locale.as_deref());
+    let code = match run(cli, locale) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("[GradleQueue] {err}");
+            1
+        }
+    };
+    std::process::exit(code);
+}
+
+fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
+    match cli.command {
+        Commands::Run {
+            mode,
+            project_dir,
+            java_home_var,
+            wait_minutes,
+            gradle_args,
+        } => invoke(
+            mode.map(|m| QueueMode::parse(&m)),
+            project_dir,
+            java_home_var,
+            wait_minutes,
+            gradle_args,
+            Some(locale),
+        ),
+        Commands::Status => {
+            let cfg = QueueConfig::load()?;
+            let rows = snapshot(cfg.max_parallel)?;
+            let busy = rows.iter().filter(|r| r.busy).count();
+            println!(
+                "[GradleQueue] {} {busy} / {}",
+                t(locale, "ui_slots_busy"),
+                cfg.max_parallel
+            );
+            for row in rows {
+                if row.busy {
+                    println!(
+                        "  {} {}  pid={}  {}={}  {}  {}  {}",
+                        t(locale, "ui_slot"),
+                        row.index,
+                        row.pid.unwrap_or(0),
+                        t(locale, "ui_mode"),
+                        row.mode,
+                        gradle_queue::shorten_project_path(&row.project_dir),
+                        t(locale, "ui_task"),
+                        if row.current_task.is_empty() {
+                            "—"
+                        } else {
+                            row.current_task.as_str()
+                        }
+                    );
+                } else {
+                    println!(
+                        "  {} {}  {}",
+                        t(locale, "ui_slot"),
+                        row.index,
+                        t(locale, "ui_free")
+                    );
+                }
+            }
+            println!(
+                "[GradleQueue] {}",
+                if hook_installed() {
+                    t(locale, "ui_hook_on")
+                } else {
+                    t(locale, "ui_hook_off")
+                }
+            );
+            Ok(0)
+        }
+        Commands::Config {
+            max_parallel,
+            wait_minutes,
+            java_home_var,
+            mode,
+            set_locale,
+        } => {
+            let mut cfg = QueueConfig::load()?;
+            cfg.locale = locale;
+            if let Some(v) = max_parallel {
+                cfg.max_parallel = v.max(1);
+            }
+            if let Some(v) = wait_minutes {
+                cfg.wait_minutes = v.max(1);
+            }
+            if let Some(ref v) = java_home_var {
+                if !v.trim().is_empty() {
+                    cfg.java_home_var = v.clone();
+                }
+            }
+            if let Some(ref v) = mode {
+                cfg.default_mode = QueueMode::parse(v);
+            }
+            if let Some(ref v) = set_locale {
+                cfg.locale = Locale::parse(v);
+            }
+            let changing = max_parallel.is_some()
+                || wait_minutes.is_some()
+                || java_home_var.is_some()
+                || mode.is_some()
+                || set_locale.is_some();
+            if changing {
+                cfg.save()?;
+                println!("[GradleQueue] {}", t(cfg.locale, "config_saved"));
+            }
+            println!("{}", serde_json::to_string_pretty(&cfg)?);
+            Ok(0)
+        }
+        Commands::InstallHook => {
+            install_hook(locale)?;
+            Ok(0)
+        }
+        Commands::UninstallHook => {
+            uninstall_hook(locale)?;
+            Ok(0)
+        }
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "maxParallel": 2,
+  "javaHomeVar": "JAVA_HOME_21",
+  "waitMinutes": 25,
+  "defaultMode": "Serial",
+  "locale": "zh"
+}
