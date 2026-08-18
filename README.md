@@ -20,10 +20,10 @@ Gradle **没有**「整台机器只跑一套构建」的开关。`org.gradle.par
 
 ## 特性
 
-- **一个 exe**：窗口和 CLI 同一份二进制，Agent 调用的是里面的 `run` 模块
+- **一个 exe**：控制台子系统，窗口和 CLI 同一份二进制；Agent 调用 `run` 时父进程会等到编译结束
 - **默认串行**：全机同一时刻只跑一套 Gradle；可选有限并行（默认最多 2）
 - **内核回收锁**：`LockFileEx` / Java `FileChannel.lock`，进程被杀后槽位由内核释放，不靠信号量计数
-- **Job Object**：`gradlew` 放进 `KILL_ON_JOB_CLOSE`，父进程退出时子进程一起停，避免孤儿编译继续占盘
+- **Job Object**：`gradlew` 放进 `KILL_ON_JOB_CLOSE`，父进程退出时 wrapper 一起停；`BREAKAWAY_OK` 让 Gradle daemon 可以脱离，避免每次编译都杀掉 daemon
 - **JDK 不写死盘符**：从环境变量读取（默认 `JAVA_HOME_21`），Process → 用户 → 系统注册表
 - **可选 init 钩子**：按 [Gradle Initialization Scripts](https://docs.gradle.org/current/userguide/init_scripts.html) 装到 `%GRADLE_USER_HOME%\init.d\`，直接跑 `gradlew.bat` 也会进队
 - **中 / 英**：默认中文，窗口和 `config.json` 可切换
@@ -143,7 +143,7 @@ gradle-queue.exe uninstall-hook
     └─ gradle-queue.exe          无参数 = UI；run = 入队
            ├─ queue.json         有序作业（串行只允许队首占槽）
            └─ slot-N.lock        内核独占锁（与 Java FileChannel.lock 同一范围）
-                  └─ gradlew.bat  Job Object，父进程退出则杀掉
+                  └─ gradlew.bat  Job Object：父进程退出则停 wrapper；daemon 可脱离
                          └─ 可选 init 钩子   只拦截「绕过 exe 直接跑 wrapper」
 ```
 

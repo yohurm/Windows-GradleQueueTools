@@ -1,11 +1,23 @@
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::GetFileType;
 use windows_sys::Win32::System::Console::{
-    AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
-    STD_OUTPUT_HANDLE,
+    AttachConsole, FreeConsole, GetConsoleProcessList, GetStdHandle, ATTACH_PARENT_PROCESS,
+    STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
 
 const FILE_TYPE_UNKNOWN: u32 = 0x0000;
+
+/// Explorer 双击会分到一个只属于本进程的控制台。此时关掉黑框，避免窗口模式闪一下。
+/// 从已有终端启动时控制台上还有父进程，不要 FreeConsole，否则会把调用方终端拆掉。
+pub fn detach_if_orphan_console() {
+    unsafe {
+        let mut pids = [0u32; 8];
+        let n = GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32);
+        if n == 1 {
+            let _ = FreeConsole();
+        }
+    }
+}
 
 pub fn attach_parent() {
     unsafe {

@@ -14,7 +14,7 @@ description: >-
 
 `D:\A_yoprogram\Github_Gallery\Windows-GradleQueueTools\target\release\gradle-queue.exe`
 
-无参数打开窗口。Agent 使用同一个 exe 的 `run` 子命令。默认串行。只有用户明确要求并行时才加 `--mode parallel`。
+无参数打开窗口。Agent 使用同一个 exe 的 `run` 子命令，并等到该进程退出（exe 是控制台子系统，不要用 `start` 把它甩到后台）。默认串行。只有用户明确要求并行时才加 `--mode parallel`。
 
 ## 命令
 

@@ -185,4 +185,5 @@ pub fn log(locale: Locale, key: &str, detail: &str) {
     } else {
         println!("[GradleQueue] {} {}", t(locale, key), detail);
     }
+    let _ = std::io::Write::flush(&mut std::io::stdout());
 }

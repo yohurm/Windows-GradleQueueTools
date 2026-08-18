@@ -1,5 +1,3 @@
-println '[GradleQueue] init hook loaded'
-
 def queueHome = new File('__QUEUE_HOME__')
 def configFile = new File(queueHome, 'config/config.json')
 def exampleFile = new File(queueHome, 'config/config.example.json')
@@ -51,6 +49,19 @@ def queueJson = new File(queueRoot, 'queue.json')
 def queueLockFile = new File(queueRoot, 'queue.lock')
 def slurper = new groovy.json.JsonSlurper()
 
+def isPidAlive = { pid ->
+    try {
+        long n = pid instanceof Number ? pid.longValue() : Long.parseLong(String.valueOf(pid))
+        if (n <= 0L) {
+            return false
+        }
+        def opt = java.lang.ProcessHandle.of(n)
+        return opt.isPresent() && opt.get().isAlive()
+    } catch (Throwable ignored) {
+        return true
+    }
+}
+
 def withQueue = { Closure body ->
     if (!queueLockFile.exists()) {
         queueLockFile.createNewFile()
@@ -67,6 +78,7 @@ def withQueue = { Closure body ->
                 }
             } catch (ignored) {}
         }
+        data.items.removeAll { item -> !isPidAlive(item.pid) }
         def result = body(data)
         queueJson.setText(groovy.json.JsonOutput.toJson(data), 'UTF-8')
         return result

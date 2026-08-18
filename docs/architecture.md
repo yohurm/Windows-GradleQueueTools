@@ -27,7 +27,7 @@ L0  槽位 + 队列  slot-N.lock / slot-N.json + queue.json（同一协议）
 | `slots\slot-N.json` | 展示用元数据：`pid`、`startedUtc`、`projectDir`、`mode`、`currentTask`。不作为锁 |
 | `queue.json` + `queue.lock` | 有序作业表。串行时只有队首 waiting 项可以占槽；UI 与 `run` 共用 |
 
-持锁进程必须一直打开 `.lock` 的文件句柄。进程被杀后内核释放锁；其它等待者可在一秒内获得槽位。过期 JSON 在下次探测到锁空闲时删除。`queue.json` 里 pid 已死的项在下次加锁读写时剔除。
+持锁进程必须一直打开 `.lock` 的文件句柄。进程被杀后内核释放锁；其它等待者可在一秒内获得槽位。过期 JSON 在下次探测到锁空闲时删除。`queue.json` 里 pid 已死的项在下次加锁读写时剔除（Rust 与 Groovy 钩子都做）。
 
 - 串行：按 0..N-1 顺序占满全部槽（避免交叉死锁）；同时必须是 `queue.json` 中第一个未取消的 waiting 项
 - 并行：占第一个空闲槽
@@ -70,9 +70,9 @@ JDK：Process → User → Machine 环境变量，展开 `REG_EXPAND_SZ`，校�
 
 ## L3 单一入口
 
-`gradle-queue.exe` 编译为 Windows 窗口子系统：双击只有界面，没有黑框。从终端调用子命令时 `AttachConsole` 接到当前控制台。
+`gradle-queue.exe` 编译为 **控制台子系统**，这样 `cmd /c`、PowerShell、Cursor Agent 都会等到 `run` 真正结束。无参数且控制台上只有本进程时（资源管理器双击）再 `FreeConsole`，避免一直挂着黑框。从已有终端启动窗口时不拆父控制台。
 
-- `run`：本进程登记队列、Enter 槽位，把 `gradlew.bat` 放进 Job Object（`KILL_ON_JOB_CLOSE`），并设 `WINDOWS_GRADLE_QUEUE_HELD=1`。结束时 Drop 释放锁并从队列移除。
+- `run`：本进程登记队列、Enter 槽位，直接启动该仓库的 `gradlew.bat`（继承 stdio，`CREATE_NO_WINDOW` 避免再弹黑框），放进 Job Object（`KILL_ON_JOB_CLOSE | BREAKAWAY_OK`），并设 `WINDOWS_GRADLE_QUEUE_HELD=1`。结束时 Drop 释放锁并从队列移除。
 - 窗口：刷新 L0、读写 L1、安装/卸载钩子；入队则再拉起 **同一个 exe** 的 `run`（锁由 worker 进程持有，关掉窗口不会丢掉槽位）。
 
 ## 目录

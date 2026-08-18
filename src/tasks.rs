@@ -35,14 +35,13 @@ fn query_gradle_tasks(
 ) -> anyhow::Result<Vec<String>> {
     let java_home = envjava::resolve_java_home(java_home_var)?;
     let path = format!("{java_home}\\bin;{}", std::env::var("PATH").unwrap_or_default());
-    let output = Command::new("cmd.exe")
-        .arg("/c")
-        .arg(wrapper)
+    let output = Command::new(wrapper)
         .args(["tasks", "--console=plain"])
         .current_dir(repo)
         .env("JAVA_HOME", java_home)
         .env("PATH", path)
         .env("WINDOWS_GRADLE_QUEUE_SKIP", "1")
+        .stdin(std::process::Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .output()?;
     let stdout = String::from_utf8_lossy(&output.stdout);

@@ -4,9 +4,12 @@ use crate::i18n::{self, Locale};
 use crate::job;
 use crate::lock;
 use crate::queue::{self, QueuePoll};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 pub fn find_gradlew(start: &Path) -> Option<PathBuf> {
     let mut dir = start.to_path_buf();
@@ -166,9 +169,10 @@ pub fn invoke(
         locale,
         "start_gradlew",
         &format!(
-            "mode={} java={java_home} repo={}",
+            "mode={} java={java_home} repo={} args={}",
             mode.as_str(),
-            repo_root.display()
+            repo_root.display(),
+            live_args.join(" ")
         ),
     );
 
@@ -188,16 +192,24 @@ fn spawn_gradlew(
         "{java_home}\\bin;{}",
         std::env::var("PATH").unwrap_or_default()
     );
-    let job = job::JobGuard::new()?;
-    let mut child = Command::new("cmd.exe")
-        .arg("/c")
-        .arg(wrapper)
+    let mut command = Command::new(wrapper);
+    command
         .args(gradle_args)
         .current_dir(repo_root)
         .env("JAVA_HOME", java_home)
         .env("PATH", path)
-        .env("WINDOWS_GRADLE_QUEUE_HELD", "1")
-        .spawn()?;
+        .env("WINDOWS_GRADLE_QUEUE_HELD", "1");
+    spawn_and_wait(command)
+}
+
+fn spawn_and_wait(mut command: Command) -> anyhow::Result<ExitStatus> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .creation_flags(CREATE_NO_WINDOW);
+    let job = job::JobGuard::new()?;
+    let mut child = command.spawn()?;
     if let Err(err) = job.assign(&child) {
         let _ = child.kill();
         let _ = child.wait();
@@ -206,4 +218,58 @@ fn spawn_gradlew(
     let status = child.wait()?;
     drop(job);
     Ok(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::Instant;
+
+    #[test]
+    fn spawn_waits_for_wrapper_and_keeps_args() {
+        let dir = std::env::temp_dir().join(format!(
+            "gq-spawn-{}-{}",
+            std::process::id(),
+            stamp_millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("marker.txt");
+        let bat = dir.join("gradlew.bat");
+        fs::write(
+            &bat,
+            format!(
+                "@echo off\r\n> \"{}\" echo %*\r\nping -n 4 127.0.0.1 >nul\r\nexit /b 42\r\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        let t0 = Instant::now();
+        let status = spawn_gradlew(
+            &bat,
+            &dir,
+            r"C:\Windows",
+            &[":app:installDebug".into(), "--console=plain".into()],
+        )
+        .unwrap();
+        let elapsed = t0.elapsed();
+        let body = fs::read_to_string(&marker).unwrap_or_default();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(status.code(), Some(42));
+        assert!(
+            elapsed.as_millis() >= 2000,
+            "wrapper returned too fast: {elapsed:?}"
+        );
+        assert!(
+            body.contains(":app:installDebug") && body.contains("--console=plain"),
+            "wrapper lost args: {body:?}"
+        );
+    }
+
+    fn stamp_millis() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    }
 }
