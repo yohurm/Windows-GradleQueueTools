@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use gradle_queue::{
-    hook_installed, install_hook, invoke, snapshot, uninstall_hook, Locale, QueueConfig, QueueMode,
-    t,
+    hook_installed, install_hook, invoke, snapshot, stop_all_busy, stop_pid, stop_slot,
+    uninstall_hook, Locale, QueueConfig, QueueMode, t,
 };
 use std::path::PathBuf;
 
@@ -30,6 +30,15 @@ enum Commands {
         wait_minutes: Option<u32>,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         gradle_args: Vec<String>,
+    },
+    /// Stop the process tree occupying a slot
+    Stop {
+        #[arg(long)]
+        slot: Option<u32>,
+        #[arg(long)]
+        pid: Option<u32>,
+        #[arg(long)]
+        all: bool,
     },
     Status,
     Config {
@@ -99,7 +108,7 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
             for row in rows {
                 if row.busy {
                     println!(
-                        "  {} {}  pid={}  {}={}  {}  {}  {}",
+                        "  {} {}  pid={}  {}={}  {}  {}  {}{}",
                         t(locale, "ui_slot"),
                         row.index,
                         row.pid.unwrap_or(0),
@@ -111,6 +120,18 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                             "—"
                         } else {
                             row.current_task.as_str()
+                        },
+                        if row.exe_name.is_empty() {
+                            String::new()
+                        } else if row.descendant_count > 0 {
+                            format!(
+                                "  {}  {} {}",
+                                row.exe_name,
+                                row.descendant_count,
+                                t(locale, "ui_children")
+                            )
+                        } else {
+                            format!("  {}", row.exe_name)
                         }
                     );
                 } else {
@@ -130,6 +151,33 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                     t(locale, "ui_hook_off")
                 }
             );
+            Ok(0)
+        }
+        Commands::Stop { slot, pid, all } => {
+            let cfg = QueueConfig::load()?;
+            if all {
+                let pids = stop_all_busy(cfg.max_parallel)?;
+                if pids.is_empty() {
+                    println!("[GradleQueue] {}", t(locale, "ui_free"));
+                } else {
+                    println!(
+                        "[GradleQueue] {}  pid={}",
+                        t(locale, "ui_cleaned"),
+                        pids.iter()
+                            .map(|p| p.to_string())
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    );
+                }
+            } else if let Some(index) = slot {
+                let pid = stop_slot(index, cfg.max_parallel)?;
+                println!("[GradleQueue] {}  pid={pid}", t(locale, "ui_cleaned"));
+            } else if let Some(pid) = pid {
+                stop_pid(pid)?;
+                println!("[GradleQueue] {}  pid={pid}", t(locale, "ui_cleaned"));
+            } else {
+                anyhow::bail!("{}", t(locale, "error_stop_usage"));
+            }
             Ok(0)
         }
         Commands::Config {

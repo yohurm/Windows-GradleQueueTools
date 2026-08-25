@@ -224,7 +224,7 @@ pub fn cancel_item(id: &str) -> anyhow::Result<Option<QueueItem>> {
         found.cancel_requested = true;
         let copy = found.clone();
         if copy.is_running() {
-            let _ = process::kill(copy.pid);
+            let _ = process::kill_tree(copy.pid);
         }
         Some(copy)
     })
@@ -249,6 +249,19 @@ pub fn move_item(id: &str, delta: i32) -> anyhow::Result<bool> {
         }
         q.items.swap(idx, target);
         true
+    })
+}
+
+pub fn request_cancel_pid(pid: u32) -> anyhow::Result<bool> {
+    with_queue(|q| {
+        let mut found = false;
+        for item in &mut q.items {
+            if item.pid == pid {
+                item.cancel_requested = true;
+                found = true;
+            }
+        }
+        found
     })
 }
 

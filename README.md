@@ -23,6 +23,7 @@ Gradle **没有**「整台机器只跑一套构建」的开关。`org.gradle.par
 - **一个 exe**：控制台子系统，窗口和 CLI 同一份二进制；Agent 调用 `run` 时父进程会等到编译结束
 - **默认串行**：全机同一时刻只跑一套 Gradle；可选有限并行（默认最多 2）
 - **内核回收锁**：`LockFileEx` / Java `FileChannel.lock`，进程被杀后槽位由内核释放，不靠信号量计数
+- **进程级清理**：窗口槽位行或 `stop --slot N` 结束占用进程及其子进程，内核随后释放锁
 - **Job Object**：`gradlew` 放进 `KILL_ON_JOB_CLOSE`，父进程退出时 wrapper 一起停；`BREAKAWAY_OK` 让 Gradle daemon 可以脱离，避免每次编译都杀掉 daemon
 - **JDK 不写死盘符**：从环境变量读取（默认 `JAVA_HOME_21`），Process → 用户 → 系统注册表
 - **可选 init 钩子**：按 [Gradle Initialization Scripts](https://docs.gradle.org/current/userguide/init_scripts.html) 装到 `%GRADLE_USER_HOME%\init.d\`，直接跑 `gradlew.bat` 也会进队
@@ -66,6 +67,7 @@ Release 包把 `assembleDebug` 换成 `assembleRelease`。等锁可能超过 10 
 |------|------|
 | （无参数） | 打开窗口 |
 | `run [任务…]` | 入队并执行该仓库的 `gradlew.bat` |
+| `stop` | 按槽位 / PID 终止占用进程及其子进程 |
 | `status` | 打印槽位占用 |
 | `config` | 查看或改配置 |
 | `install-hook` / `uninstall-hook` | 安装 / 卸载用户级 init 钩子 |
@@ -88,6 +90,8 @@ gradle-queue.exe run -p "<仓库>" -- assembleDebug --console=plain
 ```text
 gradle-queue.exe run assembleDebug          # 当前目录向上查找 gradlew.bat
 gradle-queue.exe run --mode parallel assembleDebug
+gradle-queue.exe stop --slot 0
+gradle-queue.exe stop --all
 gradle-queue.exe status
 gradle-queue.exe config --mode serial --wait-minutes 25
 gradle-queue.exe --locale en status

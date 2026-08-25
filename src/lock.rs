@@ -1,6 +1,7 @@
 use crate::config::QueueMode;
 use crate::i18n::{self, Locale};
 use crate::paths;
+use crate::process;
 use crate::stamp;
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
@@ -37,6 +38,8 @@ pub struct SlotView {
     pub project_dir: String,
     pub current_task: String,
     pub started_utc: String,
+    pub exe_name: String,
+    pub descendant_count: usize,
 }
 
 struct LockedSlot {
@@ -202,6 +205,11 @@ pub fn try_acquire(
 pub fn snapshot(max_parallel: u32) -> anyhow::Result<Vec<SlotView>> {
     let root = paths::slot_root();
     std::fs::create_dir_all(&root)?;
+    let procs = process::snapshot_processes();
+    let names: std::collections::HashMap<u32, String> = procs
+        .iter()
+        .map(|row| (row.pid, row.name.clone()))
+        .collect();
     let mut rows = Vec::new();
     for i in 0..max_parallel {
         let file = open_lock_file(&lock_path(&root, i))?;
@@ -225,6 +233,8 @@ pub fn snapshot(max_parallel: u32) -> anyhow::Result<Vec<SlotView>> {
                 project_dir: String::new(),
                 current_task: String::new(),
                 started_utc: String::new(),
+                exe_name: String::new(),
+                descendant_count: 0,
             });
             continue;
         }
@@ -232,10 +242,17 @@ pub fn snapshot(max_parallel: u32) -> anyhow::Result<Vec<SlotView>> {
             Ok(text) => serde_json::from_str::<SlotMeta>(&text).ok(),
             Err(_) => None,
         };
+        let pid = meta.as_ref().map(|m| m.pid);
+        let exe_name = pid
+            .and_then(|pid| names.get(&pid).cloned())
+            .unwrap_or_default();
+        let descendant_count = pid
+            .map(|pid| process::descendants_from(pid, &procs).len())
+            .unwrap_or(0);
         rows.push(SlotView {
             index: i,
             busy: true,
-            pid: meta.as_ref().map(|m| m.pid),
+            pid,
             mode: meta.as_ref().map(|m| m.mode.clone()).unwrap_or_default(),
             project_dir: meta
                 .as_ref()
@@ -249,6 +266,8 @@ pub fn snapshot(max_parallel: u32) -> anyhow::Result<Vec<SlotView>> {
                 .as_ref()
                 .map(|m| m.started_utc.clone())
                 .unwrap_or_default(),
+            exe_name,
+            descendant_count,
         });
     }
     Ok(rows)

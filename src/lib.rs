@@ -9,6 +9,7 @@ mod process;
 mod queue;
 mod run;
 mod stamp;
+mod stop;
 mod tasks;
 
 pub use config::{QueueConfig, QueueMode};
@@ -19,4 +20,5 @@ pub use lock::{snapshot, SlotView};
 pub use paths::{hook_path, queue_home, shorten_project_path, slot_root};
 pub use queue::{cancel_item, move_item, set_gradle_args, snapshot_queue, QueueItem};
 pub use run::{find_gradlew, invoke};
+pub use stop::{stop_all_busy, stop_pid, stop_slot};
 pub use tasks::{heuristic_gradle_tasks, list_gradle_tasks};

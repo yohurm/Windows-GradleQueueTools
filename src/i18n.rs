@@ -175,6 +175,20 @@ pub fn t(locale: Locale, key: &str) -> &'static str {
         (Locale::En, "ui_pick_task") => "Select task",
         (Locale::Zh, "ui_no_gradlew") => "未找到 gradlew.bat",
         (Locale::En, "ui_no_gradlew") => "gradlew.bat not found",
+        (Locale::Zh, "ui_cleanup") => "清理进程",
+        (Locale::En, "ui_cleanup") => "Stop process",
+        (Locale::Zh, "ui_cleanup_all") => "清理全部槽位",
+        (Locale::En, "ui_cleanup_all") => "Stop all slots",
+        (Locale::Zh, "ui_cleaned") => "已终止槽位进程",
+        (Locale::En, "ui_cleaned") => "Stopped slot process",
+        (Locale::Zh, "ui_cleanup_hint") => "清理会结束占用该槽的进程及其子进程；内核随后释放锁。",
+        (Locale::En, "ui_cleanup_hint") => "Stop ends the slot owner and its child processes; the kernel then releases the lock.",
+        (Locale::Zh, "ui_children") => "子进程",
+        (Locale::En, "ui_children") => "children",
+        (Locale::Zh, "ui_action") => "操作",
+        (Locale::En, "ui_action") => "Action",
+        (Locale::Zh, "error_stop_usage") => "请指定 --slot <序号>、--pid <PID> 或 --all",
+        (Locale::En, "error_stop_usage") => "Specify --slot <index>, --pid <PID>, or --all",
         _ => "?"
     }
 }

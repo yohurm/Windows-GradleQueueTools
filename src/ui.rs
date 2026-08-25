@@ -2,8 +2,8 @@ use eframe::egui::{self, Align, FontData, FontDefinitions, FontFamily, Layout, R
 use gradle_queue::{
     cancel_item, find_gradlew, heuristic_gradle_tasks, hook_installed, hook_path, install_hook,
     list_gradle_tasks, move_item, resolve_java_home, set_gradle_args, shorten_project_path,
-    snapshot, snapshot_queue, uninstall_hook, Locale, QueueConfig, QueueItem, QueueMode, SlotView,
-    t,
+    snapshot, snapshot_queue, stop_all_busy, stop_pid, uninstall_hook, Locale, QueueConfig,
+    QueueItem, QueueMode, SlotView, t,
 };
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -17,8 +17,8 @@ const CREATE_NEW_CONSOLE: u32 = 0x00000010;
 pub fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_inner_size([820.0, 760.0])
-            .with_min_inner_size([720.0, 640.0]),
+            .with_inner_size([900.0, 820.0])
+            .with_min_inner_size([780.0, 680.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -298,6 +298,137 @@ impl QueueApp {
         });
     }
 
+    fn stop_owner_pid(&mut self, pid: u32) {
+        match stop_pid(pid) {
+            Ok(_) => {
+                self.status = format!("{}  pid={pid}", t(self.locale, "ui_cleaned"));
+                self.refresh_slots();
+            }
+            Err(err) => self.status = err.to_string(),
+        }
+    }
+
+    fn stop_all_slots(&mut self) {
+        match stop_all_busy(self.max_parallel.max(1)) {
+            Ok(pids) if pids.is_empty() => {
+                self.status = t(self.locale, "ui_free").to_string();
+                self.refresh_slots();
+            }
+            Ok(pids) => {
+                self.status = format!(
+                    "{}  pid={}",
+                    t(self.locale, "ui_cleaned"),
+                    pids.iter()
+                        .map(|pid| pid.to_string())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                );
+                self.refresh_slots();
+            }
+            Err(err) => self.status = err.to_string(),
+        }
+    }
+
+    fn draw_slots(&mut self, ui: &mut egui::Ui) {
+        section_header(ui, t(self.locale, "ui_section_slots"));
+        let busy = self.slots.iter().filter(|s| s.busy).count();
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "{}  {} / {}",
+                t(self.locale, "ui_slots_busy"),
+                busy,
+                self.max_parallel
+            ));
+            ui.add_space(8.0);
+            if ui
+                .add_enabled(busy > 0, egui::Button::new(t(self.locale, "ui_cleanup_all")))
+                .clicked()
+            {
+                self.stop_all_slots();
+            }
+        });
+        ui.weak(t(self.locale, "ui_cleanup_hint"));
+        ui.add_space(4.0);
+        let mut cleanup_pid = None;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            egui::Grid::new("slots")
+                .num_columns(7)
+                .striped(true)
+                .min_col_width(48.0)
+                .spacing([10.0, 6.0])
+                .show(ui, |ui| {
+                    ui.strong(t(self.locale, "ui_slot"));
+                    ui.strong(t(self.locale, "ui_state"));
+                    ui.strong(t(self.locale, "ui_pid"));
+                    ui.strong(t(self.locale, "ui_mode"));
+                    ui.strong(t(self.locale, "ui_project"));
+                    ui.strong(t(self.locale, "ui_task"));
+                    ui.strong(t(self.locale, "ui_action"));
+                    ui.end_row();
+                    for row in &self.slots {
+                        ui.label(row.index.to_string());
+                        if row.busy {
+                            ui.colored_label(
+                                egui::Color32::from_rgb(180, 80, 40),
+                                t(self.locale, "ui_busy"),
+                            );
+                            let pid = row.pid.unwrap_or(0);
+                            let pid_text = if row.exe_name.is_empty() {
+                                pid.to_string()
+                            } else {
+                                format!("{pid}  {}", row.exe_name)
+                            };
+                            let hover = if row.descendant_count > 0 {
+                                format!(
+                                    "pid={pid}  {} {}",
+                                    row.descendant_count,
+                                    t(self.locale, "ui_children")
+                                )
+                            } else {
+                                format!("pid={pid}")
+                            };
+                            ui.label(&pid_text).on_hover_text(hover);
+                            ui.label(&row.mode);
+                            let short = shorten_project_path(&row.project_dir);
+                            ui.label(&short).on_hover_text(&row.project_dir);
+                            let step = if row.current_task.is_empty() {
+                                "—"
+                            } else {
+                                row.current_task.as_str()
+                            };
+                            ui.label(step).on_hover_text(&row.current_task);
+                            let can_stop = pid != 0 && pid != std::process::id();
+                            ui.push_id(row.index, |ui| {
+                                if ui
+                                    .add_enabled(
+                                        can_stop,
+                                        egui::Button::new(t(self.locale, "ui_cleanup")),
+                                    )
+                                    .clicked()
+                                {
+                                    cleanup_pid = Some(pid);
+                                }
+                            });
+                        } else {
+                            ui.colored_label(
+                                egui::Color32::from_rgb(40, 140, 80),
+                                t(self.locale, "ui_free"),
+                            );
+                            ui.label("—");
+                            ui.label("—");
+                            ui.label("—");
+                            ui.label("—");
+                            ui.label("—");
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+        if let Some(pid) = cleanup_pid {
+            self.stop_owner_pid(pid);
+        }
+    }
+
     fn save(&mut self) {
         let cfg = self.current_config();
         match cfg.save() {
@@ -554,62 +685,9 @@ impl eframe::App for QueueApp {
                             }
                         });
                     }
-                } else {
-                    section_header(ui, t(self.locale, "ui_section_slots"));
-                    let busy = self.slots.iter().filter(|s| s.busy).count();
-                    ui.label(format!(
-                        "{}  {} / {}",
-                        t(self.locale, "ui_slots_busy"),
-                        busy,
-                        self.max_parallel
-                    ));
-                    ui.add_space(4.0);
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        egui::Grid::new("slots")
-                            .num_columns(6)
-                            .striped(true)
-                            .min_col_width(48.0)
-                            .spacing([10.0, 6.0])
-                            .show(ui, |ui| {
-                                ui.strong(t(self.locale, "ui_slot"));
-                                ui.strong(t(self.locale, "ui_state"));
-                                ui.strong(t(self.locale, "ui_pid"));
-                                ui.strong(t(self.locale, "ui_mode"));
-                                ui.strong(t(self.locale, "ui_project"));
-                                ui.strong(t(self.locale, "ui_task"));
-                                ui.end_row();
-                                for row in &self.slots {
-                                    ui.label(row.index.to_string());
-                                    if row.busy {
-                                        ui.colored_label(
-                                            egui::Color32::from_rgb(180, 80, 40),
-                                            t(self.locale, "ui_busy"),
-                                        );
-                                        ui.label(row.pid.unwrap_or(0).to_string());
-                                        ui.label(&row.mode);
-                                        let short = shorten_project_path(&row.project_dir);
-                                        ui.label(&short).on_hover_text(&row.project_dir);
-                                        let step = if row.current_task.is_empty() {
-                                            "—"
-                                        } else {
-                                            row.current_task.as_str()
-                                        };
-                                        ui.label(step).on_hover_text(&row.current_task);
-                                    } else {
-                                        ui.colored_label(
-                                            egui::Color32::from_rgb(40, 140, 80),
-                                            t(self.locale, "ui_free"),
-                                        );
-                                        ui.label("—");
-                                        ui.label("—");
-                                        ui.label("—");
-                                        ui.label("—");
-                                    }
-                                    ui.end_row();
-                                }
-                            });
-                    });
                 }
+
+                self.draw_slots(ui);
 
                 section_header(ui, t(self.locale, "ui_section_config"));
                 setting_row(ui, t(self.locale, "ui_mode_label"), |ui| {

@@ -73,7 +73,8 @@ JDK：Process → User → Machine 环境变量，展开 `REG_EXPAND_SZ`，校�
 `gradle-queue.exe` 编译为 **控制台子系统**，这样 `cmd /c`、PowerShell、Cursor Agent 都会等到 `run` 真正结束。无参数且控制台上只有本进程时（资源管理器双击）再 `FreeConsole`，避免一直挂着黑框。从已有终端启动窗口时不拆父控制台。
 
 - `run`：本进程登记队列、Enter 槽位，直接启动该仓库的 `gradlew.bat`（继承 stdio，`CREATE_NO_WINDOW` 避免再弹黑框），放进 Job Object（`KILL_ON_JOB_CLOSE | BREAKAWAY_OK`），并设 `WINDOWS_GRADLE_QUEUE_HELD=1`。结束时 Drop 释放锁并从队列移除。
-- 窗口：刷新 L0、读写 L1、安装/卸载钩子；入队则再拉起 **同一个 exe** 的 `run`（锁由 worker 进程持有，关掉窗口不会丢掉槽位）。
+- 窗口：刷新 L0、读写 L1、安装/卸载钩子；入队则再拉起 **同一个 exe** 的 `run`（锁由 worker 进程持有，关掉窗口不会丢掉槽位）。占用中的槽位可做进程级清理：按 ToolHelp 进程树结束占用 pid 及其子进程（`gradlew` / Java），内核随后释放锁。
+- `stop`：按槽位序号、pid 或 `--all` 做同样的进程树清理；队列里对应项会标取消。
 
 ## 目录
 
@@ -92,6 +93,8 @@ src/paths.rs
 src/envjava.rs
 src/hook.rs          L2 安装
 src/run.rs           invoke()
+src/stop.rs          进程树清理（槽位 / pid）
+src/process.rs       is_alive / 进程树
 init.d/windows-gradle-queue.gradle.template
 config/config.example.json
 GradleQueueUI.cmd
