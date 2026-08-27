@@ -1,0 +1,84 @@
+/* 编译队列模块。表头与行共用定宽 grid。 */
+
+.yohu-queue {
+  min-height: 0;
+}
+
+.yohu-queue__form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--yohu-space-sm);
+  align-items: end;
+}
+
+.yohu-queue__form-tasks {
+  display: grid;
+  grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr) auto;
+  gap: var(--yohu-space-sm);
+  align-items: end;
+  grid-column: 1 / -1;
+}
+
+.yohu-queue__project,
+.yohu-queue__task,
+.yohu-queue__args {
+  min-width: 0;
+}
+
+.yohu-queue__hint {
+  font-size: var(--yohu-font-caption);
+  color: var(--yohu-fg-3);
+}
+
+.yohu-queue__hint--error {
+  color: var(--yohu-error);
+}
+
+.yohu-queue__list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.yohu-queue__list-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.yohu-queue__cols {
+  display: grid;
+  grid-template-columns: 4ch 8ch minmax(12ch, 1.4fr) minmax(10ch, 1fr) minmax(8ch, 0.8fr) 8ch;
+  align-items: center;
+  column-gap: var(--yohu-space-sm);
+  padding: 0 var(--yohu-space-sm);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.yohu-queue__cols--head {
+  flex-shrink: 0;
+  height: var(--yohu-row-height-header);
+  background: var(--yohu-canvas);
+  border-bottom: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  color: var(--yohu-fg-2);
+}
+
+.yohu-queue__cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  font-size: var(--yohu-font-caption);
+}
+
+.yohu-queue__cell--mono {
+  font-family: var(--yohu-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.yohu-queue__actions {
+  display: flex;
+  gap: var(--yohu-space-xs);
+}

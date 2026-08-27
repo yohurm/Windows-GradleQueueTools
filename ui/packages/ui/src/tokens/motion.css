@@ -1,0 +1,392 @@
+/**
+ * 动效原语与配方（动画系统-v6.md L2/L3）。
+ * 关键帧只允许出现在本文件；组件 CSS 只引用 animation-name。
+ */
+
+/* —— 关键帧 —— */
+
+@keyframes yohu-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes yohu-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes yohu-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--yohu-space-sm));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes yohu-rise-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(var(--yohu-space-sm));
+  }
+}
+
+@keyframes yohu-drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--yohu-space-sm)));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes yohu-drop-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--yohu-space-sm)));
+  }
+}
+
+@keyframes yohu-slide-end-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--yohu-space-md) * 2));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes yohu-slide-end-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(calc(var(--yohu-space-md) * 2));
+  }
+}
+
+@keyframes yohu-scale-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--yohu-space-lg) * -1)) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes yohu-scale-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(calc(var(--yohu-space-lg) * -1)) scale(0.98);
+  }
+}
+
+@keyframes yohu-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes yohu-progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+/* —— Presence 宿主（不占盒，事件仍冒泡） —— */
+
+.yohu-presence {
+  display: contents;
+}
+
+/* —— 配方：浮层 —— */
+
+.yohu-presence[data-recipe="dialog"][data-state="open"] .yohu-dialog__backdrop {
+  animation: yohu-fade-in var(--yohu-motion-effects-enter) both;
+}
+
+.yohu-presence[data-recipe="dialog"][data-state="closed"] .yohu-dialog__backdrop {
+  animation: yohu-fade-out var(--yohu-motion-effects-exit) both;
+}
+
+.yohu-presence[data-recipe="dialog"][data-state="open"] .yohu-dialog__panel {
+  animation: yohu-scale-in var(--yohu-motion-spatial-enter) both;
+}
+
+.yohu-presence[data-recipe="dialog"][data-state="closed"] .yohu-dialog__panel {
+  animation: yohu-scale-out var(--yohu-motion-spatial-exit) both;
+}
+
+.yohu-presence[data-recipe="toast"][data-state="open"] .yohu-toast {
+  animation: yohu-slide-end-in var(--yohu-motion-effects-enter) both;
+}
+
+.yohu-presence[data-recipe="toast"][data-state="closed"] .yohu-toast {
+  animation: yohu-slide-end-out var(--yohu-motion-effects-exit) both;
+}
+
+.yohu-presence[data-recipe="popover"][data-state="open"] .yohu-select__menu,
+.yohu-presence[data-recipe="popover"][data-state="open"] .yohu-context-menu {
+  animation: yohu-rise-in var(--yohu-motion-effects-enter) both;
+}
+
+.yohu-presence[data-recipe="popover"][data-state="closed"] .yohu-select__menu,
+.yohu-presence[data-recipe="popover"][data-state="closed"] .yohu-context-menu {
+  animation: yohu-rise-out var(--yohu-motion-effects-exit) both;
+}
+
+.yohu-presence[data-recipe="popover"][data-state="open"] .yohu-select__menu[data-placement="top"] {
+  animation-name: yohu-drop-in;
+}
+
+.yohu-presence[data-recipe="popover"][data-state="closed"] .yohu-select__menu[data-placement="top"] {
+  animation-name: yohu-drop-out;
+}
+
+.yohu-presence[data-recipe="fade"] {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.yohu-presence[data-recipe="fade"] > * {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.yohu-presence[data-recipe="fade"][data-state="open"] {
+  animation: yohu-fade-in var(--yohu-motion-effects-enter) both;
+}
+
+.yohu-presence[data-recipe="fade"][data-state="closed"] {
+  animation: yohu-fade-out var(--yohu-motion-effects-exit) both;
+}
+
+/* —— 配方：折叠 / 侧栏 / 指示 —— */
+
+.yohu-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--yohu-motion-spatial-local);
+}
+
+.yohu-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.yohu-collapse__inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* 高度动画只裁切，不把子项压扁。 */
+.yohu-collapse__inner > * {
+  min-height: min-content;
+  flex-shrink: 0;
+}
+
+.yohu-recipe-rail {
+  transition: grid-template-columns var(--yohu-motion-spatial-panel);
+}
+
+.yohu-recipe-tree-chevron {
+  display: inline-flex;
+  transition: transform var(--yohu-motion-spatial-small);
+  transform: rotate(-90deg);
+}
+
+/* 配方 indicator：一块滑块在选中项之间移动（持续元素，可打断）。 */
+.yohu-indicator-host {
+  isolation: isolate;
+}
+
+/*
+ * fill 滑块宽高走软弹簧过冲。绝对定位盒在 (0,0) 的未变换边框 ∪ 变换后的视觉盒
+ * 会撑大宿主 scrollWidth。overflow:auto 双轴在 Windows 会画出横竖条并互相锁死
+ *（同 Select v1.37）。横向永远裁切；纵滚仍由宿主自己的 overflow-y 决定。
+ * underline / thumb 不走这条：Tabs 要横向滚，分段钮要露出阴影。
+ */
+.yohu-indicator-host[data-indicator-variant="fill"] {
+  overflow-x: hidden;
+}
+
+.yohu-recipe-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+  opacity: 0;
+}
+
+.yohu-recipe-indicator[data-ready] {
+  opacity: 1;
+  transition:
+    background-color var(--yohu-motion-effects-fast),
+    opacity var(--yohu-motion-effects-fast);
+}
+
+.yohu-recipe-indicator[data-ready][data-moving] {
+  transition:
+    transform var(--yohu-indicator-dur, var(--yohu-dur-small)) var(--yohu-ease-spring),
+    width var(--yohu-motion-spatial-stretch),
+    height var(--yohu-motion-spatial-stretch),
+    background-color var(--yohu-motion-effects-fast),
+    opacity var(--yohu-motion-effects-fast);
+}
+
+.yohu-recipe-indicator--fill {
+  z-index: -1;
+  background: var(--yohu-state-selected);
+  border-radius: var(--yohu-ripple-radius);
+}
+
+.yohu-recipe-indicator--thumb {
+  z-index: 0;
+}
+
+.yohu-recipe-indicator--underline {
+  top: auto;
+  bottom: 0;
+  z-index: 1;
+  height: var(--yohu-stroke-accent);
+  background: var(--yohu-accent);
+}
+
+/* 滑块承担选中实底；项上 ::before 只保留未选中 hover。字色与滑块同程过渡。 */
+.yohu-indicator-host[data-indicator-variant="fill"][data-indicator-ready] .yohu-interactive--selected::before,
+.yohu-indicator-host[data-indicator-variant="fill"][data-indicator-ready] .yohu-interactive--selected:hover:not(:disabled):not([aria-disabled="true"])::before,
+.yohu-indicator-host[data-indicator-variant="fill"][data-indicator-ready] .yohu-interactive--selected.yohu-interactive--active::before,
+.yohu-indicator-host[data-indicator-variant="fill"][data-indicator-ready] .yohu-interactive--selected:active:not(:disabled):not([aria-disabled="true"])::before {
+  opacity: 0;
+}
+
+.yohu-indicator-host[data-indicator-variant="fill"]:has(.yohu-interactive--selected:hover:not(:disabled):not([aria-disabled="true"])) .yohu-recipe-indicator--fill {
+  background: var(--yohu-accent-hover);
+}
+
+.yohu-indicator-host[data-indicator-variant="fill"]:has(.yohu-interactive--selected:active:not(:disabled):not([aria-disabled="true"])) .yohu-recipe-indicator--fill {
+  background: var(--yohu-accent-pressed);
+}
+
+.yohu-indicator-host[data-indicator-variant="fill"] .yohu-interactive {
+  transition: color var(--yohu-motion-effects-fast);
+}
+
+.yohu-indicator-host[data-indicator-variant="fill"] .yohu-interactive *:not(.yohu-badge):not(.yohu-badge *):not(.yohu-tone):not(.yohu-tone *) {
+  transition: color var(--yohu-motion-effects-fast);
+}
+
+.yohu-recipe-tree-chevron--open {
+  transform: rotate(0deg);
+}
+
+.yohu-recipe-dismiss-fade {
+  animation: yohu-fade-out var(--yohu-motion-spatial-panel) forwards;
+  animation-delay: calc(var(--yohu-dur-toast) - var(--yohu-dur-slow));
+}
+
+/*
+ * 配方 swap：与侧栏/预览栏同一套——锁固有宽、沿轴裁切、width 过渡。
+ * 默认贴 inline-end（往左展开/收起）。禁止交叉淡入淡出与 width 补间测按钮铬。
+ */
+.yohu-swap {
+  position: relative;
+  display: inline-flex;
+  vertical-align: bottom;
+}
+
+.yohu-swap__clip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.yohu-swap[data-anchor="start"] .yohu-swap__clip {
+  justify-content: flex-start;
+}
+
+.yohu-swap[data-resizing] .yohu-swap__clip {
+  transition: width var(--yohu-motion-spatial-panel);
+}
+
+.yohu-swap__inner {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* —— reduced-motion：配方统一降级；循环指示改为静止 —— */
+
+@media (prefers-reduced-motion: reduce) {
+  .yohu-recipe-rail,
+  .yohu-collapse,
+  .yohu-switch,
+  .yohu-switch__thumb,
+  .yohu-recipe-indicator[data-ready],
+  .yohu-tabs__tab,
+  .yohu-indicator-host[data-indicator-variant="fill"] .yohu-interactive,
+  .yohu-indicator-host[data-indicator-variant="fill"] .yohu-interactive *,
+  .yohu-recipe-tree-chevron,
+  .yohu-progress__bar,
+  .yohu-button,
+  .yohu-icon-button,
+  .yohu-checkbox__box,
+  .yohu-text-field__control,
+  .yohu-swap[data-resizing] .yohu-swap__clip {
+    transition-duration: 0.01ms !important;
+  }
+
+  .yohu-dialog__backdrop,
+  .yohu-dialog__panel,
+  .yohu-toast,
+  .yohu-select__menu,
+  .yohu-context-menu,
+  .yohu-presence[data-recipe="fade"],
+  .yohu-recipe-dismiss-fade {
+    animation: none !important;
+  }
+
+  .yohu-button__spinner,
+  .yohu-icon-button--loading .yohu-icon,
+  .yohu-progress--indeterminate .yohu-progress__bar {
+    animation: none !important;
+  }
+}

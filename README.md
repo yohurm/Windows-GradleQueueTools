@@ -26,20 +26,22 @@ Gradle **没有**「整台机器只跑一套构建」的开关。`org.gradle.par
 - **进程级清理**：窗口槽位行或 `stop --slot N` 结束占用进程及其子进程，内核随后释放锁
 - **Job Object**：`gradlew` 放进 `KILL_ON_JOB_CLOSE`，父进程退出时 wrapper 一起停；`BREAKAWAY_OK` 让 Gradle daemon 可以脱离，避免每次编译都杀掉 daemon
 - **JDK 不写死盘符**：从环境变量读取（默认 `JAVA_HOME_21`），Process → 用户 → 系统注册表
-- **可选 init 钩子**：按 [Gradle Initialization Scripts](https://docs.gradle.org/current/userguide/init_scripts.html) 装到 `%GRADLE_USER_HOME%\init.d\`，直接跑 `gradlew.bat` 也会进队
+- **可选 init 钩子（默认不装）**：未安装时直接跑 `gradlew.bat` 与从前相同。只有显式 `install-hook` 或设置页点安装后，才会按 [Gradle Initialization Scripts](https://docs.gradle.org/current/userguide/init_scripts.html) 写到 `%GRADLE_USER_HOME%\init.d\`
+- **窗口**：Tauri + 系统 WebView2 + `@yohu/ui`；队列 / 槽位 / 设置。入队仍走同一份 exe 的 `run`
 - **中 / 英**：默认中文，窗口和 `config.json` 可切换
 
 ## 快速开始
 
 ### 编译
 
-需要 Windows、Rust、MSVC。本机 PATH 里的 Git `link.exe` 会挡住 MSVC 链接器，请用仓库脚本（先加载 `vcvars64`）：
+需要 Windows、Rust、MSVC、Node / pnpm。本机 PATH 里的 Git `link.exe` 会挡住 MSVC 链接器，请用仓库脚本（先加载 `vcvars64`）：
 
 ```powershell
+pnpm --dir ui install
 .\build.cmd
 ```
 
-产物：`target\release\gradle-queue.exe`。
+产物：`target\release\gradle-queue.exe`。`build.cmd` 走 `tauri build --no-bundle`（**不要**裸 `cargo build --release`，否则会打上 `cfg(dev)`，窗口去连 `localhost:1420` 并出现「拒绝连接」）。窗口开发：`pnpm --dir ui install` 后在 `app/gradle-queue-app` 下 `pnpm --dir ../../ui exec tauri dev`。
 
 ### 打开窗口
 
@@ -49,7 +51,7 @@ Gradle **没有**「整台机器只跑一套构建」的开关。`org.gradle.par
 .\GradleQueueUI.cmd
 ```
 
-窗口里可以看队列 / 槽位、改串行或并行、装卸载钩子、入队编译。
+窗口里可以看队列 / 槽位、改串行或并行、入队编译。Init 钩子在设置里，默认不安装。
 
 ### Agent / 终端编译
 
@@ -118,12 +120,14 @@ gradle-queue.exe --locale en status
 | `waitMinutes` | 等槽超时，超时非 0 退出 |
 | `javaHomeVar` | 用来展开 `JAVA_HOME` 的环境变量名 |
 | `locale` | `zh` 或 `en` |
+| `theme` | 窗口外观：`system`（默认）/ `light` / `dark`，CLI 忽略 |
+| `density` | 窗口密度：`comfortable`（默认）/ `compact`，CLI 忽略 |
 
 并行模式下，`run` 会自动补 `--no-daemon`。直接跑 `gradlew` 时请自己加上，否则同一 daemon 仍可能把任务串在一起。
 
 ## 可选：拦截直接运行的 gradlew
 
-未安装钩子时，只有走 `gradle-queue.exe run` 的进程会排队。
+**默认不安装。** 未执行下面的命令前，只有走 `gradle-queue.exe run` 的进程会排队；直接跑 `gradlew.bat` 与从前完全相同。打开窗口或保存配置都不会安装钩子。
 
 安装后，本用户任意 `gradlew.bat` 也会在 Gradle 初始化阶段进队。钩子落在 Gradle 文档中的用户 init 目录，不改业务工程：
 

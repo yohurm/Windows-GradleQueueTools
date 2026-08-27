@@ -1,0 +1,34 @@
+.yohu-virtual-list {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  background-color: transparent;
+  font-family: var(--yohu-font-sans);
+  box-sizing: border-box;
+}
+
+.yohu-virtual-list__inner {
+  position: relative;
+  width: 100%;
+}
+
+.yohu-virtual-list__row {
+  box-sizing: border-box;
+  overflow: hidden;
+  border-bottom: var(--yohu-stroke-hairline) solid var(--yohu-border);
+}
+
+.yohu-virtual-list__row.yohu-interactive--selected {
+  border-bottom-color: transparent;
+}
+
+.yohu-virtual-list__row.yohu-interactive--selected.yohu-interactive--sel-start,
+.yohu-virtual-list__row.yohu-interactive--selected.yohu-interactive--sel-mid {
+  border-bottom-color: var(--yohu-state-selected);
+}
+
+.yohu-virtual-list__row.yohu-interactive--selected.yohu-interactive--sel-start:hover,
+.yohu-virtual-list__row.yohu-interactive--selected.yohu-interactive--sel-mid:hover {
+  border-bottom-color: var(--yohu-accent-hover);
+}

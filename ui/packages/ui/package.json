@@ -1,0 +1,23 @@
+{
+  "name": "@yohu/ui",
+  "version": "0.1.0",
+  "description": "Yohu ADB Tools v6 自研 UI 组件库（token 单源 + SolidJS 细粒度响应式）",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./theme.css": "./src/tokens/styles.css",
+    "./styles.css": "./src/tokens/styles.css"
+  },
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -b"
+  },
+  "dependencies": {
+    "solid-js": "*"
+  }
+}

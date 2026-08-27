@@ -29,7 +29,8 @@ pub struct SlotMeta {
     pub current_task: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SlotView {
     pub index: u32,
     pub busy: bool,

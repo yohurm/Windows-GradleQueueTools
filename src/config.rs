@@ -10,6 +10,33 @@ pub enum QueueMode {
     Parallel,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiTheme {
+    System,
+    Light,
+    Dark,
+}
+
+impl Default for UiTheme {
+    fn default() -> Self {
+        UiTheme::System
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiDensity {
+    Comfortable,
+    Compact,
+}
+
+impl Default for UiDensity {
+    fn default() -> Self {
+        UiDensity::Comfortable
+    }
+}
+
 impl QueueMode {
     pub fn parse(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
@@ -39,7 +66,14 @@ pub struct QueueConfig {
     pub default_mode: QueueMode,
     #[serde(default)]
     pub locale: Locale,
+    #[serde(default)]
+    pub theme: UiTheme,
+    #[serde(default)]
+    pub density: UiDensity,
 }
+
+const MAX_PARALLEL_CAP: u32 = 8;
+const WAIT_MINUTES_CAP: u32 = 120;
 
 fn default_max_parallel() -> u32 {
     2
@@ -62,6 +96,8 @@ impl Default for QueueConfig {
             wait_minutes: default_wait_minutes(),
             default_mode: default_mode(),
             locale: Locale::Zh,
+            theme: UiTheme::default(),
+            density: UiDensity::default(),
         }
     }
 }
@@ -89,15 +125,7 @@ impl QueueConfig {
         }
         let raw = fs::read_to_string(&path)?;
         let mut cfg: QueueConfig = serde_json::from_str(&raw)?;
-        if cfg.max_parallel < 1 {
-            cfg.max_parallel = 1;
-        }
-        if cfg.wait_minutes < 1 {
-            cfg.wait_minutes = 1;
-        }
-        if cfg.java_home_var.trim().is_empty() {
-            cfg.java_home_var = default_java_home_var();
-        }
+        cfg.normalize();
         Ok(cfg)
     }
 
@@ -107,13 +135,16 @@ impl QueueConfig {
             fs::create_dir_all(dir)?;
         }
         let mut normalized = self.clone();
-        if normalized.max_parallel < 1 {
-            normalized.max_parallel = 1;
-        }
-        if normalized.wait_minutes < 1 {
-            normalized.wait_minutes = 1;
-        }
+        normalized.normalize();
         fs::write(path, serde_json::to_string_pretty(&normalized)?)?;
         Ok(())
+    }
+
+    fn normalize(&mut self) {
+        self.max_parallel = self.max_parallel.clamp(1, MAX_PARALLEL_CAP);
+        self.wait_minutes = self.wait_minutes.clamp(1, WAIT_MINUTES_CAP);
+        if self.java_home_var.trim().is_empty() {
+            self.java_home_var = default_java_home_var();
+        }
     }
 }

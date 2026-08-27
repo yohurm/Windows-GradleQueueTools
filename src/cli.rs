@@ -1,8 +1,8 @@
-use clap::{Parser, Subcommand};
-use gradle_queue::{
+use crate::{
     hook_installed, install_hook, invoke, snapshot, stop_all_busy, stop_pid, stop_slot,
     uninstall_hook, Locale, QueueConfig, QueueMode, t,
 };
+use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -102,20 +102,20 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
             let busy = rows.iter().filter(|r| r.busy).count();
             println!(
                 "[GradleQueue] {} {busy} / {}",
-                t(locale, "ui_slots_busy"),
+                t(locale, "status_slots_busy"),
                 cfg.max_parallel
             );
             for row in rows {
                 if row.busy {
                     println!(
                         "  {} {}  pid={}  {}={}  {}  {}  {}{}",
-                        t(locale, "ui_slot"),
+                        t(locale, "status_slot"),
                         row.index,
                         row.pid.unwrap_or(0),
-                        t(locale, "ui_mode"),
+                        t(locale, "status_mode"),
                         row.mode,
-                        gradle_queue::shorten_project_path(&row.project_dir),
-                        t(locale, "ui_task"),
+                        crate::shorten_project_path(&row.project_dir),
+                        t(locale, "status_task"),
                         if row.current_task.is_empty() {
                             "—"
                         } else {
@@ -128,7 +128,7 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                                 "  {}  {} {}",
                                 row.exe_name,
                                 row.descendant_count,
-                                t(locale, "ui_children")
+                                t(locale, "status_children")
                             )
                         } else {
                             format!("  {}", row.exe_name)
@@ -137,18 +137,18 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                 } else {
                     println!(
                         "  {} {}  {}",
-                        t(locale, "ui_slot"),
+                        t(locale, "status_slot"),
                         row.index,
-                        t(locale, "ui_free")
+                        t(locale, "status_free")
                     );
                 }
             }
             println!(
                 "[GradleQueue] {}",
                 if hook_installed() {
-                    t(locale, "ui_hook_on")
+                    t(locale, "status_hook_on")
                 } else {
-                    t(locale, "ui_hook_off")
+                    t(locale, "status_hook_off")
                 }
             );
             Ok(0)
@@ -158,11 +158,11 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
             if all {
                 let pids = stop_all_busy(cfg.max_parallel)?;
                 if pids.is_empty() {
-                    println!("[GradleQueue] {}", t(locale, "ui_free"));
+                    println!("[GradleQueue] {}", t(locale, "status_free"));
                 } else {
                     println!(
                         "[GradleQueue] {}  pid={}",
-                        t(locale, "ui_cleaned"),
+                        t(locale, "status_cleaned"),
                         pids.iter()
                             .map(|p| p.to_string())
                             .collect::<Vec<_>>()
@@ -171,10 +171,10 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                 }
             } else if let Some(index) = slot {
                 let pid = stop_slot(index, cfg.max_parallel)?;
-                println!("[GradleQueue] {}  pid={pid}", t(locale, "ui_cleaned"));
+                println!("[GradleQueue] {}  pid={pid}", t(locale, "status_cleaned"));
             } else if let Some(pid) = pid {
                 stop_pid(pid)?;
-                println!("[GradleQueue] {}  pid={pid}", t(locale, "ui_cleaned"));
+                println!("[GradleQueue] {}  pid={pid}", t(locale, "status_cleaned"));
             } else {
                 anyhow::bail!("{}", t(locale, "error_stop_usage"));
             }

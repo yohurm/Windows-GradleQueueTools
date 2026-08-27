@@ -1,0 +1,99 @@
+/* ============================================================================
+ * 交互态单源（UI设计系统-v6.md §2.7）
+ * 列表 / 树 / 菜单 / 导航 / 命令库 / 命令管理 只加 .yohu-interactive--selected，禁止再写选中底或选中字色。
+ * 语义色逃生：.yohu-badge / .yohu-tone。子树可覆盖 --yohu-ripple-radius / --yohu-ripple-inset，不得另起配方。
+ * ========================================================================== */
+
+.yohu-interactive {
+  position: relative;
+  isolation: isolate;
+}
+
+.yohu-interactive::before {
+  content: "";
+  position: absolute;
+  inset: var(--yohu-ripple-inset);
+  border-radius: var(--yohu-ripple-radius);
+  background: var(--yohu-state-hover);
+  opacity: 0;
+  pointer-events: none;
+  /* 必须 < 0：z-index:0 的绝对定位层会盖住流内文本节点（YoSelect / 面包屑等）。
+     isolation:isolate 把负层锁在本元素内，不会漏到父级背后。 */
+  z-index: -1;
+}
+
+.yohu-interactive > * {
+  position: relative;
+  z-index: 1;
+}
+
+.yohu-interactive:hover:not(:disabled):not([aria-disabled="true"])::before,
+.yohu-interactive--active::before {
+  background: var(--yohu-state-hover);
+  opacity: 1;
+}
+
+.yohu-interactive:active:not(:disabled):not([aria-disabled="true"])::before {
+  background: var(--yohu-state-pressed);
+  opacity: 1;
+}
+
+.yohu-interactive--selected {
+  /* 宿主自绘底会盖住 z-index:-1 的选中片（芯片/信号行）。 */
+  background-color: transparent;
+  color: var(--yohu-state-selected-fg);
+}
+
+.yohu-interactive--selected *:not(.yohu-badge):not(.yohu-badge *):not(.yohu-tone):not(.yohu-tone *) {
+  color: var(--yohu-state-selected-fg);
+}
+
+.yohu-interactive--selected::before,
+.yohu-interactive--selected:hover:not(:disabled):not([aria-disabled="true"])::before,
+.yohu-interactive--selected.yohu-interactive--active::before {
+  background: var(--yohu-state-selected);
+  opacity: 1;
+}
+
+.yohu-interactive--selected:hover:not(:disabled):not([aria-disabled="true"])::before {
+  background: var(--yohu-accent-hover);
+}
+
+.yohu-interactive--selected:active:not(:disabled):not([aria-disabled="true"])::before {
+  background: var(--yohu-accent-pressed);
+}
+
+/* 连续选中：邻接边削平圆角，合成一块；hairline 用选中色补缝。 */
+.yohu-interactive--selected.yohu-interactive--sel-start::before {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.yohu-interactive--selected.yohu-interactive--sel-mid::before {
+  border-radius: 0;
+}
+
+.yohu-interactive--selected.yohu-interactive--sel-end::before {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+.yohu-focus-ring:focus-visible {
+  outline: var(--yohu-focus-width) solid var(--yohu-focus-ring);
+  outline-offset: var(--yohu-focus-offset);
+}
+
+.yohu-focus-ring--inset:focus-visible {
+  outline: var(--yohu-focus-width) solid var(--yohu-focus-ring);
+  outline-offset: var(--yohu-focus-offset-inset);
+}
+
+.yohu-focus-host:focus-within:has(:focus-visible) {
+  outline: var(--yohu-focus-width) solid var(--yohu-focus-ring);
+  outline-offset: var(--yohu-focus-offset);
+}
+
+.yohu-focus-host--inset:focus-within:has(:focus-visible) {
+  outline: var(--yohu-focus-width) solid var(--yohu-focus-ring);
+  outline-offset: var(--yohu-focus-offset-inset);
+}

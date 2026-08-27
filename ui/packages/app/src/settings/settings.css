@@ -1,0 +1,163 @@
+/* 设置页：页眉与内容列一起靠右排布；标题与分组卡片共用 page-margin 左缘。 */
+
+.yohu-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--yohu-space-md);
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  min-height: 0;
+  box-sizing: border-box;
+}
+
+.yohu-settings > .yohu-chrome {
+  padding-inline: var(--yohu-layout-page-margin);
+  padding-top: var(--yohu-space-md);
+  width: 100%;
+  max-width: var(--yohu-layout-settings-max);
+  margin-left: auto;
+  box-sizing: border-box;
+}
+
+.yohu-settings__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--yohu-space-lg);
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: var(--yohu-layout-settings-max);
+  margin-left: auto;
+  overflow: auto;
+  padding-inline: var(--yohu-layout-page-margin);
+  padding-bottom: var(--yohu-space-lg);
+  box-sizing: border-box;
+}
+
+.yohu-settings .yohu-panel {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.yohu-settings__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: var(--yohu-space-md);
+  row-gap: var(--yohu-space-xs);
+  padding: var(--yohu-space-md) 0;
+}
+
+.yohu-settings__item + .yohu-settings__item {
+  border-top: var(--yohu-stroke-hairline) solid var(--yohu-border);
+}
+
+.yohu-settings__item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--yohu-space-xs);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.yohu-settings__item-label {
+  font-size: var(--yohu-font-body);
+  font-weight: var(--yohu-font-weight-semibold);
+  color: var(--yohu-fg);
+}
+
+.yohu-settings__item-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--yohu-space-sm);
+  flex: 0 0 auto;
+  min-width: min(100%, var(--yohu-layout-settings-control-max));
+  margin-left: auto;
+}
+
+.yohu-settings__item-control > .yohu-segmented,
+.yohu-settings__item-control > .yohu-select {
+  width: var(--yohu-layout-settings-control-max);
+  max-width: 100%;
+  flex: 0 0 auto;
+}
+
+/* 下拉触发器在 360px 盒内靠右，与分段按钮右缘对齐 */
+.yohu-settings__item-control > .yohu-select {
+  justify-content: flex-end;
+}
+
+.yohu-settings__item-control--path {
+  flex: 1 1 auto;
+}
+
+.yohu-settings__path {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 var(--yohu-layout-settings-control-max);
+  width: var(--yohu-layout-settings-control-max);
+  max-width: var(--yohu-layout-settings-control-max);
+  height: var(--yohu-control-height);
+  padding: 0 var(--yohu-space-sm);
+  border: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  border-radius: var(--yohu-radius-sm);
+  background-color: var(--yohu-surface);
+  box-sizing: border-box;
+  overflow: hidden;
+  font-size: var(--yohu-font-body);
+  line-height: var(--yohu-font-leading-ui);
+  color: var(--yohu-fg);
+  font-family: var(--yohu-font-mono);
+}
+
+.yohu-settings__path-head {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.yohu-settings__path-head:empty {
+  display: none;
+}
+
+.yohu-settings__path-tail {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.yohu-settings__item-control--number .yohu-text-field {
+  width: var(--yohu-layout-settings-number-w);
+  flex: 0 0 auto;
+}
+
+.yohu-settings__item-hint {
+  flex: 1 0 100%;
+  font-size: var(--yohu-font-caption);
+  color: var(--yohu-fg-3);
+}
+
+.yohu-settings__about {
+  display: flex;
+  align-items: center;
+  gap: var(--yohu-space-md);
+  padding: var(--yohu-space-md) 0;
+}
+
+.yohu-settings__about-icon {
+  width: var(--yohu-layout-titlebar-caption);
+  height: var(--yohu-layout-titlebar-caption);
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.yohu-settings__about-name {
+  font-size: var(--yohu-font-body);
+  font-weight: var(--yohu-font-weight-semibold);
+  color: var(--yohu-fg);
+}

@@ -1,0 +1,103 @@
+.yohu-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--yohu-space-xs);
+  border: var(--yohu-stroke-hairline) solid transparent;
+  border-radius: var(--yohu-radius-sm);
+  font-family: var(--yohu-font-sans);
+  font-size: var(--yohu-font-body);
+  font-weight: var(--yohu-font-weight-semibold);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  box-sizing: border-box;
+  max-width: var(--yohu-layout-button-max);
+  transition:
+    background-color var(--yohu-motion-effects-fast),
+    border-color var(--yohu-motion-effects-fast),
+    color var(--yohu-motion-effects-fast);
+}
+
+.yohu-button:disabled {
+  cursor: not-allowed;
+  background-color: var(--yohu-disabled);
+  border-color: transparent;
+  color: var(--yohu-fg-3);
+}
+
+.yohu-button--sm {
+  height: var(--yohu-control-height-sm);
+  padding: 0 var(--yohu-space-sm);
+  font-size: var(--yohu-font-caption);
+}
+
+.yohu-button--md {
+  height: var(--yohu-control-height);
+  padding: 0 var(--yohu-space-md);
+}
+
+.yohu-button--primary {
+  background-color: var(--yohu-accent);
+  color: var(--yohu-fg-on);
+}
+
+.yohu-button--primary:not(:disabled):hover {
+  background-color: var(--yohu-accent-hover);
+}
+
+.yohu-button--primary:not(:disabled):active {
+  background-color: var(--yohu-accent-pressed);
+}
+
+.yohu-button--secondary {
+  background-color: var(--yohu-surface);
+  color: var(--yohu-fg);
+  border-color: var(--yohu-border);
+}
+
+.yohu-button--secondary:not(:disabled):hover {
+  background-color: var(--yohu-state-hover);
+}
+
+.yohu-button--secondary:not(:disabled):active {
+  background-color: var(--yohu-state-pressed);
+}
+
+.yohu-button--ghost {
+  background-color: transparent;
+  color: var(--yohu-fg-2);
+}
+
+.yohu-button--ghost:not(:disabled):hover {
+  background-color: var(--yohu-state-hover);
+  color: var(--yohu-fg);
+}
+
+.yohu-button--ghost:not(:disabled):active {
+  background-color: var(--yohu-state-pressed);
+}
+
+.yohu-button--danger {
+  background-color: var(--yohu-error);
+  color: var(--yohu-fg-on);
+}
+
+.yohu-button--danger:not(:disabled):hover {
+  background-color: color-mix(in srgb, var(--yohu-error) 88%, var(--yohu-fg));
+}
+
+.yohu-button--danger:not(:disabled):active {
+  background-color: color-mix(in srgb, var(--yohu-error) 76%, var(--yohu-fg));
+}
+
+.yohu-button__spinner {
+  width: 1em;
+  height: 1em;
+  border: var(--yohu-stroke-accent) solid currentColor;
+  border-top-color: transparent;
+  border-radius: var(--yohu-radius-full);
+  box-sizing: border-box;
+  animation: yohu-spin var(--yohu-dur-loop) linear infinite;
+}

@@ -1,0 +1,68 @@
+.yohu-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--yohu-font-sans);
+}
+
+.yohu-dialog__backdrop {
+  position: absolute;
+  inset: 0;
+  /* 电脑弹出框不强遮罩：中性 10%（font_primary 叠透明） */
+  background-color: color-mix(in srgb, var(--yohu-fg) 10%, transparent);
+}
+
+.yohu-dialog__panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--yohu-layout-dialog-max), calc(100% - var(--yohu-layout-page-margin) * 2));
+  max-width: min(var(--yohu-layout-dialog-max), calc(100% - var(--yohu-layout-page-margin) * 2));
+  max-height: 90%;
+  border: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  border-radius: var(--yohu-radius-sm);
+  background-color: var(--yohu-surface);
+  color: var(--yohu-fg);
+  box-shadow: var(--yohu-shadow-dialog);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* 显式 width：放开弹出框 400 上限，仍受页边距约束（命令管理等整页对话框）。 */
+.yohu-dialog__panel--sized {
+  max-width: calc(100% - var(--yohu-layout-page-margin) * 2);
+}
+
+.yohu-dialog__panel:not(:focus-within) {
+  box-shadow: var(--yohu-shadow-dialog-unfocused);
+}
+
+.yohu-dialog__title {
+  margin: 0;
+  padding: var(--yohu-space-md) var(--yohu-space-lg);
+  border-bottom: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  font-size: var(--yohu-font-page-title);
+  font-weight: var(--yohu-font-weight-bold);
+  line-height: var(--yohu-font-leading-tight);
+}
+
+.yohu-dialog__body {
+  flex: 1;
+  min-height: 0;
+  padding: var(--yohu-space-lg);
+  overflow: auto;
+  font-size: var(--yohu-font-body);
+  line-height: var(--yohu-font-leading-ui);
+}
+
+.yohu-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--yohu-space-md);
+  padding: var(--yohu-space-md) var(--yohu-space-lg);
+  border-top: var(--yohu-stroke-hairline) solid var(--yohu-border);
+}

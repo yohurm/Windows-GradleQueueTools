@@ -1,0 +1,11 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/api" },
+    { "path": "./packages/ui" },
+    { "path": "./packages/app" },
+    { "path": "./packages/modules/queue" },
+    { "path": "./packages/modules/slots" },
+    { "path": "./apps/shell" }
+  ]
+}

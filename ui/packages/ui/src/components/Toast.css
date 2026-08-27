@@ -1,0 +1,38 @@
+.yohu-toaster {
+  position: fixed;
+  top: var(--yohu-space-md);
+  right: var(--yohu-space-md);
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--yohu-space-sm);
+  pointer-events: none;
+  font-family: var(--yohu-font-sans);
+}
+
+.yohu-toast {
+  pointer-events: auto;
+  max-width: var(--yohu-layout-dialog-max);
+  padding: var(--yohu-space-sm) var(--yohu-space-md);
+  border: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  border-left: var(--yohu-stroke-emphasis) solid var(--yohu-accent);
+  border-radius: var(--yohu-radius-sm);
+  background-color: var(--yohu-surface);
+  color: var(--yohu-fg);
+  font-size: var(--yohu-font-body);
+  line-height: var(--yohu-font-leading-ui);
+  box-sizing: border-box;
+}
+
+.yohu-toast--success {
+  border-left-color: var(--yohu-success);
+}
+
+.yohu-toast--error {
+  border-left-color: var(--yohu-error);
+}
+
+.yohu-toast--info {
+  border-left-color: var(--yohu-accent);
+}

@@ -4,18 +4,110 @@
 
 不使用 PowerShell 宿主，不常驻 Windows 服务。锁由内核在进程退出时释放。
 
-发布物只有一个 `gradle-queue.exe`：无参数打开窗口；`run` / `status` / `config` / hook 子命令给 Agent 和终端。AI 走的是同一二进制里的 `run` 模块，不是第二份 exe。
+发布物只有一个 `gradle-queue.exe`：无参数打开窗口；`run` / `status` / `config` / hook 子命令给 Agent 和终端。AI 走的是同一二进制里的 `run`，不是第二份 exe。
+
+## 功能边界（默认行为）
+
+| 能力 | 默认 | 说明 |
+|------|------|------|
+| 调度模式 | 串行 | 全机同一时刻只跑一套 Gradle |
+| 语言 | 中文 | `config.json` 的 `locale` |
+| 外观 | 跟随系统 / 舒适密度 | 仅窗口；不影响 CLI |
+| Init 钩子 | **不安装** | 未执行 `install-hook` 时，直接跑 `gradlew.bat` 与从前完全相同。启动窗口、执行 `run`、保存配置都不会安装钩子 |
+| JDK | 环境变量 `JAVA_HOME_21` | 不写死盘符 |
+
+钩子是可选拦截，不是主路径。主路径永远是 `gradle-queue.exe run`。
+
+## 层模型
+
+桌面栈用 Windows 桌面类型包的层名（View → store → IPC → commands → domain），不要叫 MVVM。
+锁与队列仍是本机协议，按职责编号 L0–L2，与桌面 IPC 层正交。
 
 ```text
-L3  入口      gradle-queue.exe
-              无参数 → 窗口
-              run    → invoke() 登记队列、占槽、启动 Gradle
-L2  Init 钩子  仅拦截直接运行的 gradlew（WINDOWS_GRADLE_QUEUE_HELD=1 则跳过）
-L1  配置/文案  config.json + 中/英 locale（默认 zh）
-L0  槽位 + 队列  slot-N.lock / slot-N.json + queue.json（同一协议）
+View（Solid 页面）
+  → store（@yohu/app：快照投影、轮询）
+  → 类型化 IPC（@yohu/api：类型 + invoke 转发，无 store）
+  → commands（app/gradle-queue-app：薄转发）
+  → domain（gradle-queue crate：占槽、队列、run、stop、hook 文件）
+
+domain 内部：
+  L0  槽位 + 队列   slot-N.lock / queue.json
+  L1  配置/文案     config.json + locale
+  L2  Init 钩子     可选；默认不存在该文件
 ```
 
-依赖只能向下。锁协议只在 L0。Rust `invoke()` 是主路径；Groovy 钩子只覆盖「有人绕过本工具直接跑 wrapper」的情况，文件格式必须与 Rust 一致。
+依赖只能向下。锁协议只在 L0。`invoke()` 是主路径；Groovy 钩子只覆盖「有人绕过本工具直接跑 wrapper」。文件格式必须与 Rust 一致。
+
+`@yohu/ui` 是从 Yovo-Windows-ADBTools-tauri 接入的组件库（token + Yo* 控件）。页面只使用 Yo 组件；色值/间距走 token。
+
+## 设计前数据链路（审查时的现状问题）
+
+```text
+双击 exe
+  → 无参数入口本应只开窗口
+  → 当时存在双轨：src/ui.rs（egui）与 Tauri 壳并存
+  → 快照状态放在 @yohu/api/store.ts（IPC 门面夹带 Solid store）
+  → 模块直接 import queueStore，并自行 invoke
+  → config.get 与 queue.snapshot 两套读快照
+  → commands.rs 同时做 DTO、拼快照、拉起进程、中文硬编码
+  → 钩子在设置页与状态栏用「安装拦截」当状态文案，主路径看起来像必须安装
+  → src/i18n.rs 残留整页 egui 文案；曾有 hook_skip（装钩子就改占槽方式）
+```
+
+问题出在：门面夹带实现、命令层堆职责、双轨 UI、钩子被写成一等入口。
+
+## 实现后数据通路
+
+### Agent / 终端编译
+
+```text
+gradle-queue.exe run -p <仓库> assembleDebug
+  → app/src/main.rs（有参数）→ attach_parent → gradle_queue::main_cli
+  → src/cli.rs → src/run.rs invoke()
+  → L0 登记 queue.json、Enter 槽位
+  → 启动该仓库 gradlew.bat（WINDOWS_GRADLE_QUEUE_HELD=1）
+  → Drop 释放锁
+```
+
+证据：`app/gradle-queue-app/src/main.rs`、`src/run.rs`。
+
+### 打开窗口
+
+```text
+gradle-queue.exe（无参数）
+  → detach_if_orphan_console
+  → gradle_queue_app_lib::run（Tauri）
+  → @yohu/app App onMount
+  → queueStore.refresh → @yohu/api queueSnapshot → invoke("queue.snapshot")
+  → commands::queue_snapshot → snapshot::load()
+  → domain snapshot / snapshot_queue / QueueConfig::load
+  → 壳注入 QueueSession；模块只调 session，不 import store、不 invoke
+```
+
+证据：`app/gradle-queue-app/src/main.rs`、`ui/packages/app/src/stores/queue-store.ts`、`ui/packages/api/src/commands.ts`。
+
+### 窗口入队
+
+```text
+QueueView 点「加入队列」
+  → session.enqueue → store → invoke("queue.enqueue")
+  → commands 校验后 spawn 同一份 exe 的 run（CREATE_NEW_CONSOLE）
+  → worker 进程持锁；关掉窗口不丢槽
+  → 返回快照由 store 写入投影
+```
+
+证据：`ui/packages/modules/queue/src/QueueView.tsx`、`ui/packages/app/src/stores/queue-store.ts`、`app/gradle-queue-app/src/worker.rs`。
+
+### 钩子（可选，默认关）
+
+```text
+未安装：hook_path() 不是文件 → is_installed()=false → 直接 gradlew 不进队
+安装：仅 settings 点「安装拦截」或 CLI install-hook → 写 init.d 文件
+卸载：删该文件
+run / 保存配置 / 打开窗口：都不写该文件
+```
+
+证据：`src/hook.rs`、`src/run.rs`（无 install 调用）、`ui/packages/app/src/settings/SettingsView.tsx`。
 
 ## L0 槽位锁与作业队列
 
@@ -25,7 +117,7 @@ L0  槽位 + 队列  slot-N.lock / slot-N.json + queue.json（同一协议）
 |------|------|
 | `slots\slot-N.lock` | 内核独占锁。Java `lock(0, Long.MAX_VALUE)` 与 Rust `LockFileEx` 使用同一范围（low=`0xFFFFFFFF`，high=`0x7FFFFFFF`） |
 | `slots\slot-N.json` | 展示用元数据：`pid`、`startedUtc`、`projectDir`、`mode`、`currentTask`。不作为锁 |
-| `queue.json` + `queue.lock` | 有序作业表。串行时只有队首 waiting 项可以占槽；UI 与 `run` 共用 |
+| `queue.json` + `queue.lock` | 有序作业表。串行时只有队首 waiting 项可以占槽；窗口与 `run` 共用 |
 
 持锁进程必须一直打开 `.lock` 的文件句柄。进程被杀后内核释放锁；其它等待者可在一秒内获得槽位。过期 JSON 在下次探测到锁空闲时删除。`queue.json` 里 pid 已死的项在下次加锁读写时剔除（Rust 与 Groovy 钩子都做）。
 
@@ -33,7 +125,7 @@ L0  槽位 + 队列  slot-N.lock / slot-N.json + queue.json（同一协议）
 - 并行：占第一个空闲槽
 - 探测：对 `.lock` 做非阻塞 `tryLock`；成功即空闲并立刻释放
 
-不用命名信号量（进程被杀会计数泄漏）。不用短命辅助进程占锁（辅助进程退出锁就没了）。
+不用命名信号量。不用短命辅助进程占锁。
 
 ## L1 配置与文案
 
@@ -45,15 +137,23 @@ L0  槽位 + 队列  slot-N.lock / slot-N.json + queue.json（同一协议）
   "javaHomeVar": "JAVA_HOME_21",
   "waitMinutes": 25,
   "defaultMode": "Serial",
-  "locale": "zh"
+  "locale": "zh",
+  "theme": "system",
+  "density": "comfortable"
 }
 ```
 
-`locale` 为 `zh`（默认）或 `en`。日志、UI、钩子提示都读这一项；UI 可即时切换并写回配置。
+`locale` 为 `zh`（默认）或 `en`。CLI 日志读 Rust `i18n`；窗口文案读 `@yohu/api` 字符串表。UI 可即时切换并写回配置。
+
+`theme` / `density` 只作用于窗口，CLI 忽略。
 
 JDK：Process → User → Machine 环境变量，展开 `REG_EXPAND_SZ`，校验 `bin\java.exe`。
 
-## L2 Gradle init 钩子（可选）
+`AppSnapshot` 是窗口传输包，在 `snapshot.rs` 从 L0/L1 读模型拼出。`QueueConfig` 是本机磁盘 JSON；`config.set` 原样写入同一 schema，不为 7 个字段再复制一份同义结构。首屏 `emptySnapshot()` 字段默认值必须与 `QueueConfig::default()` 一致。
+
+## L2 Gradle init 钩子（可选，默认不装）
+
+未安装时本层不存在，Gradle 初始化不受影响。
 
 安装后：`%GRADLE_USER_HOME%\init.d\windows-gradle-queue.gradle`
 
@@ -68,34 +168,45 @@ JDK：Process → User → Machine 环境变量，展开 `REG_EXPAND_SZ`，校�
 
 限制：Gradle 进程此时已经起来，钩子只排队，不能改已经选定的 JDK。因此 Agent 应走 `gradle-queue.exe run`，在 JVM 起来之前等待。
 
-## L3 单一入口
+## 单一入口
 
-`gradle-queue.exe` 编译为 **控制台子系统**，这样 `cmd /c`、PowerShell、Cursor Agent 都会等到 `run` 真正结束。无参数且控制台上只有本进程时（资源管理器双击）再 `FreeConsole`，避免一直挂着黑框。从已有终端启动窗口时不拆父控制台。
+`gradle-queue.exe` 编译为 **控制台子系统**，这样 `cmd /c`、PowerShell、Cursor Agent 都会等到 `run` 真正结束。无参数且控制台上只有本进程时（资源管理器双击）再 `FreeConsole`。从已有终端启动窗口时不拆父控制台。
 
-- `run`：本进程登记队列、Enter 槽位，直接启动该仓库的 `gradlew.bat`（继承 stdio，`CREATE_NO_WINDOW` 避免再弹黑框），放进 Job Object（`KILL_ON_JOB_CLOSE | BREAKAWAY_OK`），并设 `WINDOWS_GRADLE_QUEUE_HELD=1`。结束时 Drop 释放锁并从队列移除。
-- 窗口：刷新 L0、读写 L1、安装/卸载钩子；入队则再拉起 **同一个 exe** 的 `run`（锁由 worker 进程持有，关掉窗口不会丢掉槽位）。占用中的槽位可做进程级清理：按 ToolHelp 进程树结束占用 pid 及其子进程（`gradlew` / Java），内核随后释放锁。
+- `run`：本进程登记队列、Enter 槽位，直接启动该仓库的 `gradlew.bat`（继承 stdio，`CREATE_NO_WINDOW`），放进 Job Object（`KILL_ON_JOB_CLOSE | BREAKAWAY_OK`），并设 `WINDOWS_GRADLE_QUEUE_HELD=1`。结束时 Drop 释放锁并从队列移除。
+- 窗口：Tauri + `@yohu/ui`；刷新 L0、读写 L1、可选安装/卸载钩子；入队再拉起 **同一个 exe** 的 `run`。占用中的槽位可做进程级清理。
 - `stop`：按槽位序号、pid 或 `--all` 做同样的进程树清理；队列里对应项会标取消。
 
 ## 目录
 
 ```text
-src/lib.rs
-src/main.rs          无参数 → UI；有参数 → CLI
-src/cli.rs
-src/ui.rs
-src/console.rs
-src/lock.rs          L0 槽位
-src/queue.rs         L0 作业表
-src/job.rs           Job Object
-src/config.rs        L1
-src/i18n.rs          L1 文案
-src/paths.rs
-src/envjava.rs
-src/hook.rs          L2 安装
-src/run.rs           invoke()
-src/stop.rs          进程树清理（槽位 / pid）
-src/process.rs       is_alive / 进程树
+src/                     gradle-queue domain + CLI（零 Tauri）
+  lib.rs
+  cli.rs / console.rs
+  lock.rs / queue.rs     L0
+  config.rs / i18n.rs    L1
+  hook.rs                L2 安装文件，默认不调用
+  run.rs / stop.rs / tasks.rs
+app/gradle-queue-app/    唯一引用 Tauri：main 双入口、薄 commands、拼快照、拉起 run worker
+ui/
+  packages/ui            @yohu/ui（接入的组件库）
+  packages/api           类型 + invoke / dialog，无 store
+  packages/app           壳、store、设置页
+  packages/modules/*     队列 / 槽位（只依赖 api + ui）
+  apps/shell             唯一组合点：registerModule
 init.d/windows-gradle-queue.gradle.template
 config/config.example.json
-GradleQueueUI.cmd
 ```
+
+## 构建注意
+
+发布 / 双击用的 exe 必须用 `.\build.cmd`（内部 `tauri build --no-bundle`）。裸 `cargo build --release -p gradle-queue-app` 会由 tauri-build 打上 `cfg(dev)`，运行时加载 `devUrl`（`http://localhost:1420`），没有 Vite 时就是 WebView 的「localhost 拒绝连接」。
+
+## 审查收口（YoAgentDocs 清单）
+
+- 模块职责单一：domain 无 Tauri；`@yohu/api` 只有类型与 invoke；store 在 `@yohu/app`；模块只收 `QueueSession`
+- 文件按层拆开：`commands.rs` 薄转发，`snapshot.rs` 拼传输包，`worker.rs` 拉起 `run`
+- 门面不含实现：`ui/packages/api/src/commands.ts` 只 `invoke`
+- 钩子默认关：`src/hook.rs` 只在 CLI `install-hook` / 设置页显式安装时写文件；`src/run.rs` 不调用 install
+- 无双轨 UI：窗口入口只有 `app/gradle-queue-app`；egui `src/ui.rs` / `src/main.rs` 已删除
+- 无越级：View → store → IPC → commands → domain
+- `AppSnapshot` 在 `snapshot.rs` 从 L0/L1 拼出；`QueueConfig` 是本机单一磁盘 schema

@@ -1,11 +1,69 @@
 use crate::envjava;
 use crate::run::find_gradlew;
+use serde::Serialize;
 use std::collections::BTreeSet;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskScan {
+    pub project_dir: String,
+    pub has_wrapper: bool,
+    pub tasks: Vec<String>,
+    pub pending: bool,
+    pub error: Option<String>,
+}
+
+pub fn preview_tasks(project_dir: &Path) -> TaskScan {
+    let project = project_dir.display().to_string();
+    if find_gradlew(project_dir).is_none() {
+        return TaskScan {
+            project_dir: project,
+            has_wrapper: false,
+            tasks: Vec::new(),
+            pending: false,
+            error: Some("gradlew".into()),
+        };
+    }
+    TaskScan {
+        project_dir: project,
+        has_wrapper: true,
+        tasks: heuristic_gradle_tasks(project_dir),
+        pending: true,
+        error: None,
+    }
+}
+
+pub fn scan_tasks(project_dir: &Path, java_home_var: &str) -> TaskScan {
+    let mut scan = preview_tasks(project_dir);
+    if !scan.has_wrapper {
+        return scan;
+    }
+    match list_gradle_tasks(project_dir, java_home_var) {
+        Ok(tasks) if !tasks.is_empty() => {
+            scan.tasks = tasks;
+            scan.pending = false;
+            scan.error = None;
+        }
+        Ok(_) => {
+            scan.pending = false;
+            if scan.tasks.is_empty() {
+                scan.error = Some("empty".into());
+            }
+        }
+        Err(err) => {
+            scan.pending = false;
+            if scan.tasks.is_empty() {
+                scan.error = Some(err.to_string());
+            }
+        }
+    }
+    scan
+}
 
 pub fn heuristic_gradle_tasks(project_dir: &Path) -> Vec<String> {
     let repo = find_gradlew(project_dir)

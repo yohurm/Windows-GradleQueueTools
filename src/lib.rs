@@ -1,4 +1,6 @@
+mod cli;
 mod config;
+pub mod console;
 mod envjava;
 mod hook;
 mod i18n;
@@ -12,7 +14,8 @@ mod stamp;
 mod stop;
 mod tasks;
 
-pub use config::{QueueConfig, QueueMode};
+pub use cli::main_cli;
+pub use config::{QueueConfig, QueueMode, UiDensity, UiTheme};
 pub use envjava::resolve_java_home;
 pub use hook::{install as install_hook, is_installed as hook_installed, uninstall as uninstall_hook};
 pub use i18n::{t, Locale};
@@ -21,4 +24,8 @@ pub use paths::{hook_path, queue_home, shorten_project_path, slot_root};
 pub use queue::{cancel_item, move_item, set_gradle_args, snapshot_queue, QueueItem};
 pub use run::{find_gradlew, invoke};
 pub use stop::{stop_all_busy, stop_pid, stop_slot};
-pub use tasks::{heuristic_gradle_tasks, list_gradle_tasks};
+pub use tasks::{heuristic_gradle_tasks, list_gradle_tasks, preview_tasks, scan_tasks, TaskScan};
+
+pub const PRODUCT_NAME: &str = "GradleQueue";
+pub const IDENTIFIER: &str = "com.yohu.gradlequeue";
+pub const DISPLAY_NAME: &str = "Gradle 队列";

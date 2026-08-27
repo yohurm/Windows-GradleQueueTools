@@ -3,5 +3,7 @@
   "javaHomeVar": "JAVA_HOME_21",
   "waitMinutes": 25,
   "defaultMode": "Serial",
-  "locale": "zh"
+  "locale": "zh",
+  "theme": "system",
+  "density": "comfortable"
 }

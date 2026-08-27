@@ -1,0 +1,21 @@
+.yohu-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--yohu-space-md);
+  padding: var(--yohu-space-xs) var(--yohu-space-md);
+  background-color: transparent;
+  color: var(--yohu-fg-2);
+  font-family: var(--yohu-font-sans);
+  font-size: var(--yohu-font-caption);
+  line-height: var(--yohu-font-leading-tight);
+  box-sizing: border-box;
+}
+
+.yohu-status-bar__left,
+.yohu-status-bar__right {
+  display: flex;
+  align-items: center;
+  gap: var(--yohu-space-sm);
+  min-width: 0;
+}

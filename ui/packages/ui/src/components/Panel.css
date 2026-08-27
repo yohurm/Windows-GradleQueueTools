@@ -1,0 +1,113 @@
+/* 画布卡片铬只写在这里。模块 CSS 禁止再铺 surface + radius-md + 描边/阴影。 */
+
+.yohu-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  border: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  border-radius: var(--yohu-radius-md);
+  background-color: var(--yohu-surface);
+  box-shadow: var(--yohu-shadow-xs);
+  color: var(--yohu-fg);
+  font-family: var(--yohu-font-sans);
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+.yohu-panel--pane {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.yohu-panel__clip {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.yohu-panel--pane .yohu-panel__clip {
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.yohu-panel__title {
+  margin: 0;
+  padding: var(--yohu-space-md) var(--yohu-space-md) 0;
+  font-size: var(--yohu-font-subtitle-m);
+  font-weight: var(--yohu-font-weight-medium);
+  line-height: var(--yohu-font-leading-tight);
+  color: var(--yohu-fg);
+}
+
+.yohu-panel__header {
+  display: flex;
+  align-items: center;
+  gap: var(--yohu-space-sm);
+  flex-shrink: 0;
+  min-height: var(--yohu-control-height);
+  padding: 0 var(--yohu-space-sm) 0 var(--yohu-space-md);
+  box-sizing: border-box;
+}
+
+.yohu-panel__header--custom {
+  min-height: 0;
+  padding: 0;
+}
+
+.yohu-panel__heading {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--yohu-font-caption);
+  font-weight: var(--yohu-font-weight-semibold);
+  line-height: var(--yohu-font-leading-tight);
+  color: var(--yohu-fg);
+}
+
+.yohu-panel__actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--yohu-space-sm);
+  flex-shrink: 0;
+}
+
+.yohu-panel__body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.yohu-panel--pane .yohu-panel__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.yohu-panel--padding-none .yohu-panel__body {
+  padding: 0;
+}
+
+.yohu-panel--padding-xs .yohu-panel__body {
+  padding: var(--yohu-space-xs);
+}
+
+.yohu-panel--padding-sm .yohu-panel__body {
+  padding: var(--yohu-space-sm);
+}
+
+.yohu-panel--padding-md .yohu-panel__body {
+  padding: var(--yohu-space-md);
+}
+
+.yohu-panel--padding-lg .yohu-panel__body {
+  padding: var(--yohu-space-lg);
+}
+
+.yohu-panel--padding-xl .yohu-panel__body {
+  padding: var(--yohu-space-xl);
+}

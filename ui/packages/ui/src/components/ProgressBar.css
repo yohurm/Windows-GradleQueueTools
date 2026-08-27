@@ -1,0 +1,20 @@
+.yohu-progress {
+  position: relative;
+  width: 100%;
+  height: var(--yohu-space-xs);
+  border-radius: var(--yohu-radius-sm);
+  background-color: var(--yohu-surface-2);
+  overflow: hidden;
+}
+
+.yohu-progress__bar {
+  height: 100%;
+  border-radius: var(--yohu-radius-sm);
+  background-color: var(--yohu-accent);
+  transition: width var(--yohu-dur-progress) var(--yohu-ease-standard);
+}
+
+.yohu-progress--indeterminate .yohu-progress__bar {
+  width: 40%;
+  animation: yohu-progress-indeterminate var(--yohu-dur-loop-slow) var(--yohu-ease-loop) infinite;
+}

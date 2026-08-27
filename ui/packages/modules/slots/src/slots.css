@@ -1,0 +1,54 @@
+/* 槽位占用清单。 */
+
+.yohu-slots {
+  min-height: 0;
+}
+
+.yohu-slots__list {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.yohu-slots__list-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.yohu-slots__cols {
+  display: grid;
+  grid-template-columns: 4ch 8ch minmax(10ch, 0.8fr) 8ch minmax(12ch, 1.4fr) minmax(10ch, 1fr) auto;
+  align-items: center;
+  column-gap: var(--yohu-space-sm);
+  padding: 0 var(--yohu-space-sm);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.yohu-slots__cols--head {
+  flex-shrink: 0;
+  height: var(--yohu-row-height-header);
+  background: var(--yohu-canvas);
+  border-bottom: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  color: var(--yohu-fg-2);
+}
+
+.yohu-slots__cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  font-size: var(--yohu-font-caption);
+}
+
+.yohu-slots__cell--mono {
+  font-family: var(--yohu-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.yohu-slots__hint {
+  font-size: var(--yohu-font-caption);
+  color: var(--yohu-fg-3);
+}

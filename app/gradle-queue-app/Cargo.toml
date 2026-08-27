@@ -1,0 +1,24 @@
+[package]
+name = "gradle-queue-app"
+description = "Gradle Queue — Tauri 桌面壳（唯一引用 Tauri 的 crate）"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+gradle-queue.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+[lib]
+name = "gradle_queue_app_lib"
+crate-type = ["lib"]
+
+[[bin]]
+name = "gradle-queue"
+path = "src/main.rs"

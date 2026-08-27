@@ -1,0 +1,36 @@
+.yohu-context-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: var(--yohu-layout-menu-min);
+  padding: var(--yohu-space-xs) 0;
+  background: var(--yohu-surface);
+  border: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  border-radius: var(--yohu-radius-sm);
+  box-shadow: var(--yohu-shadow-overlay);
+  box-sizing: border-box;
+}
+
+.yohu-context-menu__item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--yohu-control-height);
+  padding: 0 var(--yohu-space-md);
+  border: none;
+  background: transparent;
+  color: var(--yohu-fg);
+  font: inherit;
+  font-size: var(--yohu-font-body);
+  line-height: var(--yohu-font-leading-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.yohu-context-menu__item--danger {
+  color: var(--yohu-error);
+}
+
+.yohu-context-menu__item:disabled {
+  color: var(--yohu-disabled);
+  cursor: not-allowed;
+}

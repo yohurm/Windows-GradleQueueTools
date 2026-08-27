@@ -1,0 +1,100 @@
+.yohu-tabs {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: var(--yohu-space-xs);
+  border-bottom: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  font-family: var(--yohu-font-sans);
+  overflow-x: auto;
+  box-sizing: border-box;
+}
+
+.yohu-tabs__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--yohu-space-xs);
+  padding: 0 var(--yohu-space-md);
+  height: var(--yohu-row-height-nav);
+  border-bottom: var(--yohu-stroke-accent) solid transparent;
+  color: var(--yohu-fg-2);
+  font-size: var(--yohu-font-body);
+  line-height: var(--yohu-font-leading-tight);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  box-sizing: border-box;
+  --yohu-ripple-inset: 0 0 var(--yohu-stroke-accent);
+  transition: color var(--yohu-motion-effects-fast);
+}
+
+.yohu-tabs__tab--active {
+  color: var(--yohu-accent);
+}
+
+.yohu-tabs__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: calc(var(--yohu-space-xl) * 8);
+}
+
+.yohu-tabs__dot {
+  flex: none;
+  width: var(--yohu-space-sm);
+  height: var(--yohu-space-sm);
+  border-radius: var(--yohu-radius-full);
+}
+
+.yohu-tabs__dot--neutral {
+  background-color: var(--yohu-offline);
+}
+
+.yohu-tabs__dot--accent {
+  background-color: var(--yohu-accent);
+}
+
+.yohu-tabs__dot--success {
+  background-color: var(--yohu-success);
+}
+
+.yohu-tabs__dot--warn {
+  background-color: var(--yohu-warn);
+}
+
+.yohu-tabs__dot--error {
+  background-color: var(--yohu-error);
+}
+
+.yohu-tabs__close,
+.yohu-tabs__new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--yohu-radius-sm);
+  background: transparent;
+  cursor: pointer;
+  --yohu-ripple-inset: 0;
+}
+
+.yohu-tabs__close {
+  width: calc(var(--yohu-space-lg) + var(--yohu-space-xs));
+  height: calc(var(--yohu-space-lg) + var(--yohu-space-xs));
+  color: var(--yohu-fg-3);
+}
+
+.yohu-tabs__close:hover {
+  color: var(--yohu-error);
+}
+
+.yohu-tabs__new {
+  align-self: center;
+  width: calc(var(--yohu-space-xl) + var(--yohu-space-xs));
+  height: calc(var(--yohu-space-xl) + var(--yohu-space-xs));
+  margin-left: var(--yohu-space-xs);
+  color: var(--yohu-fg-2);
+}
+
+.yohu-tabs__new:hover {
+  color: var(--yohu-accent);
+}

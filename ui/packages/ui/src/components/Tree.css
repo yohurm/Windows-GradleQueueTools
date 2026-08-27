@@ -1,0 +1,45 @@
+.yohu-tree {
+  position: relative;
+  font-family: var(--yohu-font-sans);
+  color: var(--yohu-fg);
+  background-color: var(--yohu-surface);
+  box-sizing: border-box;
+}
+
+.yohu-tree__row {
+  display: flex;
+  align-items: center;
+  gap: var(--yohu-space-xs);
+  padding-right: var(--yohu-space-sm);
+  font-size: var(--yohu-font-body);
+  line-height: var(--yohu-font-leading-tight);
+  cursor: pointer;
+  user-select: none;
+  box-sizing: border-box;
+}
+
+.yohu-tree__chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--yohu-space-lg);
+  height: var(--yohu-space-lg);
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--yohu-fg-3);
+  cursor: pointer;
+}
+
+.yohu-tree__chevron--leaf {
+  pointer-events: none;
+}
+
+.yohu-tree__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

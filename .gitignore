@@ -4,3 +4,9 @@ config/config.json
 *.log
 .idea/
 .vscode/
+ui/node_modules
+ui/**/node_modules
+ui/**/dist
+ui/**/*.tsbuildinfo
+app/gradle-queue-app/gen
+tmp-probe/

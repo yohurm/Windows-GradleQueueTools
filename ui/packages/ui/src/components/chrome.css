@@ -1,0 +1,47 @@
+/* 模块页眉：右侧内容区顶部，标题区 + 功能栏分区。
+ * 行高必须落在标题行（--yohu-control-height），不能写在外壳：
+ * border-box 下 min-height 含 padding，无按钮时 8vp 底垫会把标题抬高。 */
+
+.yohu-chrome {
+  display: flex;
+  align-items: center;
+  gap: var(--yohu-space-md);
+  flex: 0 0 auto;
+  padding-bottom: var(--yohu-layout-chrome-pad);
+  border-bottom: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  box-sizing: border-box;
+}
+
+.yohu-chrome__title {
+  display: flex;
+  align-items: center;
+  gap: var(--yohu-space-sm);
+  min-width: 0;
+  min-height: var(--yohu-control-height);
+  flex: 0 1 auto;
+}
+
+.yohu-chrome__device {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.yohu-module-title {
+  font-size: var(--yohu-font-subtitle);
+  font-weight: var(--yohu-font-weight-bold);
+  color: var(--yohu-fg);
+  line-height: var(--yohu-font-leading-tight);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yohu-chrome__bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--yohu-space-sm);
+  margin-left: auto;
+  min-width: 0;
+  overflow-x: auto;
+}

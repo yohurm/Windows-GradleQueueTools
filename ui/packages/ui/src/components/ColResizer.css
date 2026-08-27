@@ -1,0 +1,21 @@
+.yohu-col-resizer {
+  position: absolute;
+  top: 0;
+  right: calc(var(--yohu-layout-hit-nudge) * -1);
+  width: var(--yohu-layout-hit-splitter);
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: col-resize;
+  z-index: 2;
+}
+
+.yohu-col-resizer:hover,
+.yohu-col-resizer:focus-visible {
+  background-color: var(--yohu-accent);
+}
+
+.yohu-col-resizer:focus-visible {
+  outline: none;
+}

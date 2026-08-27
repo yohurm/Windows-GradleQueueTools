@@ -1,0 +1,35 @@
+.yohu-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--yohu-control-height);
+  height: var(--yohu-control-height);
+  padding: 0;
+  border: none;
+  border-radius: var(--yohu-radius-sm);
+  background-color: transparent;
+  color: var(--yohu-fg-2);
+  cursor: pointer;
+  box-sizing: border-box;
+  transition:
+    background-color var(--yohu-motion-effects-fast),
+    color var(--yohu-motion-effects-fast);
+}
+
+.yohu-icon-button:not(:disabled):hover {
+  background-color: var(--yohu-state-hover);
+  color: var(--yohu-fg);
+}
+
+.yohu-icon-button:not(:disabled):active {
+  background-color: var(--yohu-state-pressed);
+}
+
+.yohu-icon-button:disabled {
+  color: var(--yohu-disabled);
+  cursor: not-allowed;
+}
+
+.yohu-icon-button--loading .yohu-icon {
+  animation: yohu-spin var(--yohu-dur-loop) linear infinite;
+}

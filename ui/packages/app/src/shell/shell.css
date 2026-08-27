@@ -1,0 +1,177 @@
+/* 工作台壳布局。单一窗口 canvas；标题栏/侧栏/状态栏透明贴合。 */
+
+.yohu-window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--yohu-canvas);
+  color: var(--yohu-fg);
+}
+
+.yohu-layout {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: var(--yohu-layout-shell-nav) minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.yohu-layout--rail-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.yohu-layout--rail-collapsed .yohu-layout__rail {
+  overflow: hidden;
+  pointer-events: none;
+  border-right: none;
+}
+
+.yohu-layout__rail {
+  grid-row: 1;
+  grid-column: 1;
+  overflow: hidden;
+  min-width: 0;
+  background: transparent;
+  border-right: var(--yohu-stroke-hairline) solid var(--yohu-border);
+}
+
+.yohu-layout__rail-inner {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: var(--yohu-layout-shell-nav);
+  min-width: var(--yohu-layout-shell-nav);
+  height: 100%;
+  overflow: hidden;
+}
+
+.yohu-layout__content {
+  grid-row: 1;
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: transparent;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+.yohu-layout__content > * {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.yohu-layout > :last-child {
+  grid-row: 2;
+  grid-column: 1 / span 2;
+}
+
+.yohu-nav {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--yohu-layout-rail-inset);
+}
+
+.yohu-nav__modules {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.yohu-nav__footer {
+  flex: 0 0 auto;
+}
+
+.yohu-nav__rule {
+  border: none;
+  border-top: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  margin: var(--yohu-space-sm) 0;
+}
+
+.yohu-nav__caption {
+  font-weight: var(--yohu-font-weight-semibold);
+  font-size: var(--yohu-font-caption);
+  color: var(--yohu-fg-3);
+  margin: var(--yohu-space-sm) 0 var(--yohu-space-xs);
+}
+
+.yohu-nav__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--yohu-space-2xs);
+}
+
+.yohu-nav__item {
+  display: flex;
+  align-items: center;
+  gap: var(--yohu-space-sm);
+  min-height: var(--yohu-row-height-nav);
+  width: 100%;
+  padding: 0 var(--yohu-space-sm);
+  border: none;
+  background: transparent;
+  border-radius: var(--yohu-radius-sm);
+  cursor: pointer;
+  color: var(--yohu-fg);
+  font: inherit;
+  font-size: var(--yohu-font-body);
+  text-align: left;
+}
+
+.yohu-nav__item.yohu-interactive--selected {
+  font-weight: var(--yohu-font-weight-semibold);
+}
+
+.yohu-nav__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--yohu-space-lg);
+  height: var(--yohu-space-lg);
+  flex-shrink: 0;
+  color: inherit;
+}
+
+.yohu-nav__title {
+  flex: 1;
+}
+
+.yohu-status__version {
+  font-size: var(--yohu-font-caption);
+  color: var(--yohu-fg-3);
+}
+
+.yohu-status__right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--yohu-space-md);
+}
+
+.yohu-status__device {
+  font-size: var(--yohu-font-caption);
+  color: var(--yohu-fg-2);
+}
+
+.yohu-status__task {
+  max-width: calc(var(--yohu-space-xl) * 10);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--yohu-font-caption);
+  color: var(--yohu-fg-2);
+}

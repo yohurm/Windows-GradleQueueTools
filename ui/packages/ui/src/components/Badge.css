@@ -1,0 +1,40 @@
+.yohu-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--yohu-space-sm);
+  height: calc(var(--yohu-space-lg) + var(--yohu-space-xs));
+  border-radius: var(--yohu-radius-pill);
+  border: var(--yohu-stroke-hairline) solid transparent;
+  font-family: var(--yohu-font-sans);
+  font-size: var(--yohu-font-caption);
+  font-weight: var(--yohu-font-weight-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.yohu-badge--neutral {
+  background-color: var(--yohu-surface-2);
+  border-color: var(--yohu-border);
+  color: var(--yohu-fg-2);
+}
+
+.yohu-badge--accent {
+  background-color: var(--yohu-accent-soft);
+  color: var(--yohu-accent);
+}
+
+.yohu-badge--success {
+  background-color: var(--yohu-success-bg);
+  color: var(--yohu-success);
+}
+
+.yohu-badge--warn {
+  background-color: var(--yohu-warn-bg);
+  color: var(--yohu-tag);
+}
+
+.yohu-badge--error {
+  background-color: var(--yohu-signal-bg);
+  color: var(--yohu-error);
+}
