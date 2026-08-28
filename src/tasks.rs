@@ -38,12 +38,12 @@ pub fn preview_tasks(project_dir: &Path) -> TaskScan {
     }
 }
 
-pub fn scan_tasks(project_dir: &Path, java_home_var: &str) -> TaskScan {
+pub fn scan_tasks(project_dir: &Path, java_home: &str) -> TaskScan {
     let mut scan = preview_tasks(project_dir);
     if !scan.has_wrapper {
         return scan;
     }
-    match list_gradle_tasks(project_dir, java_home_var) {
+    match list_gradle_tasks(project_dir, java_home) {
         Ok(tasks) if !tasks.is_empty() => {
             scan.tasks = tasks;
             scan.pending = false;
@@ -72,16 +72,16 @@ pub fn heuristic_gradle_tasks(project_dir: &Path) -> Vec<String> {
     sort_tasks(android_heuristic_tasks(&repo))
 }
 
-pub fn list_gradle_tasks(project_dir: &Path, java_home_var: &str) -> anyhow::Result<Vec<String>> {
+pub fn list_gradle_tasks(project_dir: &Path, java_home: &str) -> anyhow::Result<Vec<String>> {
     let wrapper = find_gradlew(project_dir).ok_or_else(|| {
         anyhow::anyhow!("gradlew.bat not found")
     })?;
     let repo = wrapper.parent().unwrap_or(project_dir);
     let mut names = android_heuristic_tasks(repo);
-    if let Ok(from_gradle) = query_gradle_tasks(&wrapper, repo, java_home_var) {
+    if let Ok(from_gradle) = query_gradle_tasks(&wrapper, repo, java_home) {
         names.extend(from_gradle);
     } else if names.is_empty() {
-        names.extend(query_gradle_tasks(&wrapper, repo, java_home_var)?);
+        names.extend(query_gradle_tasks(&wrapper, repo, java_home)?);
     }
     Ok(sort_tasks(names))
 }
@@ -89,9 +89,9 @@ pub fn list_gradle_tasks(project_dir: &Path, java_home_var: &str) -> anyhow::Res
 fn query_gradle_tasks(
     wrapper: &Path,
     repo: &Path,
-    java_home_var: &str,
+    java_home: &str,
 ) -> anyhow::Result<Vec<String>> {
-    let java_home = envjava::resolve_java_home(java_home_var)?;
+    let java_home = envjava::resolve_java_home(java_home)?;
     let path = format!("{java_home}\\bin;{}", std::env::var("PATH").unwrap_or_default());
     let output = Command::new(wrapper)
         .args(["tasks", "--console=plain"])

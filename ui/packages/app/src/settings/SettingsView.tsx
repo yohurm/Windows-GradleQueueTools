@@ -7,7 +7,6 @@ import { Component, createEffect, createSignal } from "solid-js";
 
 import {
   APP_ICON_SRC,
-  emptyConfig,
   ipcMessage,
   splitPathEnds,
   t,
@@ -64,29 +63,41 @@ function PathOpenField(props: { path: string; openLabel: string; onOpen: () => v
   );
 }
 
-function patch(cfg: QueueConfig, partial: Partial<QueueConfig>): QueueConfig {
-  return { ...cfg, ...partial };
-}
-
 export const SettingsView: Component<{ session: QueueSession }> = (props) => {
   const locale = () => props.session.snapshot.config.locale;
   const cfg = () => props.session.snapshot.config;
   const snap = () => props.session.snapshot;
   const [maxDraft, setMaxDraft] = createSignal(String(cfg().maxParallel));
   const [waitDraft, setWaitDraft] = createSignal(String(cfg().waitMinutes));
-  const [javaDraft, setJavaDraft] = createSignal(cfg().javaHomeVar);
 
   createEffect(() => {
     setMaxDraft(String(cfg().maxParallel));
     setWaitDraft(String(cfg().waitMinutes));
-    setJavaDraft(cfg().javaHomeVar);
   });
 
-  const persist = async (next: QueueConfig, okKey: "config_saved") => {
+  const jdkOptions = () => {
+    const opts = snap().jdks.map((j) => ({
+      value: j.path,
+      label: j.version ? `${j.version}  ${j.path}` : j.path,
+    }));
+    const cur = cfg().javaHome;
+    if (cur && !opts.some((o) => o.value === cur)) {
+      opts.push({ value: cur, label: cur });
+    }
+    return opts;
+  };
+
+  const browseJdk = async () => {
+    const dir = await props.session.pickDirectory(t(locale(), "jdk_browse"));
+    if (dir) void persist({ javaHome: dir }, "config_saved");
+  };
+
+  /** 只提交改动的字段，避免用过期快照覆盖并发的 CLI 配置修改。 */
+  const persist = async (partial: Partial<QueueConfig>, okKey: "config_saved") => {
     try {
-      await props.session.saveConfig(next, t(locale(), okKey));
-      setTheme(next.theme);
-      setDensity(next.density);
+      await props.session.saveConfig(partial, t(locale(), okKey));
+      if (partial.theme) setTheme(partial.theme);
+      if (partial.density) setDensity(partial.density);
       toaster.show(t(locale(), okKey), "success");
     } catch (error) {
       toaster.show(ipcMessage(error), "error");
@@ -108,7 +119,7 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
                   { value: "zh", label: t(locale(), "zh") },
                   { value: "en", label: t(locale(), "en") },
                 ]}
-                onChange={(value) => void persist(patch(cfg(), { locale: value as Locale }), "config_saved")}
+                onChange={(value) => void persist({ locale: value as Locale }, "config_saved")}
               />
             </div>
           </div>
@@ -122,7 +133,7 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
                   { value: "light", label: t(locale(), "theme_light") },
                   { value: "dark", label: t(locale(), "theme_dark") },
                 ]}
-                onChange={(value) => void persist(patch(cfg(), { theme: value as Theme }), "config_saved")}
+                onChange={(value) => void persist({ theme: value as Theme }, "config_saved")}
               />
             </div>
           </div>
@@ -135,7 +146,7 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
                   { value: "comfortable", label: t(locale(), "density_comfortable") },
                   { value: "compact", label: t(locale(), "density_compact") },
                 ]}
-                onChange={(value) => void persist(patch(cfg(), { density: value as Density }), "config_saved")}
+                onChange={(value) => void persist({ density: value as Density }, "config_saved")}
               />
             </div>
           </div>
@@ -152,7 +163,7 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
                   { value: "Serial", label: t(locale(), "serial") },
                   { value: "Parallel", label: t(locale(), "parallel") },
                 ]}
-                onChange={(value) => void persist(patch(cfg(), { defaultMode: value as QueueMode }), "config_saved")}
+                onChange={(value) => void persist({ defaultMode: value as QueueMode }, "config_saved")}
               />
             </div>
             <div class="yohu-settings__item-hint">{t(locale(), "parallel_hint")}</div>
@@ -168,7 +179,7 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
                 onBlur={(value) => {
                   const n = Math.max(1, Math.floor(Number(value)) || 1);
                   setMaxDraft(String(n));
-                  if (n !== cfg().maxParallel) void persist(patch(cfg(), { maxParallel: n }), "config_saved");
+                  if (n !== cfg().maxParallel) void persist({ maxParallel: n }, "config_saved");
                 }}
               />
             </div>
@@ -184,29 +195,34 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
                 onBlur={(value) => {
                   const n = Math.max(1, Math.floor(Number(value)) || 1);
                   setWaitDraft(String(n));
-                  if (n !== cfg().waitMinutes) void persist(patch(cfg(), { waitMinutes: n }), "config_saved");
+                  if (n !== cfg().waitMinutes) void persist({ waitMinutes: n }, "config_saved");
                 }}
               />
             </div>
           </div>
           <div class="yohu-settings__item">
-            <ItemHead label={t(locale(), "java_home_var")} effect={t(locale(), "effect_now")} />
+            <ItemHead label={t(locale(), "jdk")} effect={t(locale(), "effect_now")} />
             <div class="yohu-settings__item-control">
-              <YoTextField
-                ariaLabel={t(locale(), "java_home_var")}
-                value={javaDraft()}
-                onInput={setJavaDraft}
-                onBlur={(value) => {
-                  const next = value.trim() || emptyConfig().javaHomeVar;
-                  setJavaDraft(next);
-                  if (next !== cfg().javaHomeVar) void persist(patch(cfg(), { javaHomeVar: next }), "config_saved");
-                }}
+              <YoSelect
+                ariaLabel={t(locale(), "jdk")}
+                value={cfg().javaHome}
+                options={jdkOptions()}
+                onChange={(value) => void persist({ javaHome: value }, "config_saved")}
               />
+              <YoButton variant="secondary" onClick={() => void browseJdk()}>
+                {t(locale(), "jdk_browse")}
+              </YoButton>
+              <YoButton variant="ghost" onClick={() => void props.session.refresh()}>
+                {t(locale(), "jdk_rescan")}
+              </YoButton>
             </div>
             <div class="yohu-settings__item-hint">
               {snap().javaHome
                 ? `${t(locale(), "jdk")}  ${snap().javaHome}`
-                : `${t(locale(), "jdk_missing")}  ${cfg().javaHomeVar}`}
+                : `${t(locale(), "jdk_missing")}  ${cfg().javaHome}`}
+            </div>
+            <div class="yohu-settings__item-hint">
+              {t(locale(), "jdk_scan_root")}  {cfg().jdkRoot}
             </div>
           </div>
           <div class="yohu-settings__item">

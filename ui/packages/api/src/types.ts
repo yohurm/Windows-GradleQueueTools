@@ -5,12 +5,20 @@ export type Density = "comfortable" | "compact";
 
 export interface QueueConfig {
   maxParallel: number;
-  javaHomeVar: string;
+  /** 直接指向 JDK 目录（含 bin\java.exe），不再经环境变量名间接解析。 */
+  javaHome: string;
+  /** JDK 扫描根目录：设置页下拉从这里实时列出可用 JDK。 */
+  jdkRoot: string;
   waitMinutes: number;
   defaultMode: QueueMode;
   locale: Locale;
   theme: Theme;
   density: Density;
+}
+
+export interface JdkInfo {
+  path: string;
+  version: string;
 }
 
 export interface SlotView {
@@ -49,6 +57,8 @@ export interface AppSnapshot {
   hookInstalled: boolean;
   hookPath: string;
   javaHome: string | null;
+  /** jdkRoot 下扫描到的全部 JDK（设置页下拉实时列表）。 */
+  jdks: JdkInfo[];
   slotRoot: string;
   identity: Identity;
 }
@@ -73,7 +83,7 @@ export interface QueueSession {
   status: string;
   loading: boolean;
   refresh: () => Promise<void>;
-  saveConfig: (config: QueueConfig, ok?: string) => Promise<void>;
+  saveConfig: (patch: Partial<QueueConfig>, ok?: string) => Promise<void>;
   installHook: (ok?: string) => Promise<void>;
   uninstallHook: (ok?: string) => Promise<void>;
   enqueue: (req: EnqueueRequest, ok?: string) => Promise<void>;
@@ -90,7 +100,8 @@ export interface QueueSession {
 
 export const emptyConfig = (): QueueConfig => ({
   maxParallel: 2,
-  javaHomeVar: "JAVA_HOME_21",
+  javaHome: "D:\\Dev\\Env\\Java\\jdk-21",
+  jdkRoot: "D:\\Dev\\Env\\Java",
   waitMinutes: 25,
   defaultMode: "Serial",
   locale: "zh",
@@ -105,6 +116,7 @@ export const emptySnapshot = (): AppSnapshot => ({
   hookInstalled: false,
   hookPath: "",
   javaHome: null,
+  jdks: [],
   slotRoot: "",
   identity: { displayName: "Gradle 队列", version: "0.1.0" },
 });

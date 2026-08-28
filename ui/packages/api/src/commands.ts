@@ -29,7 +29,8 @@ export const hookInstall = () => invoke<AppSnapshot>("hook.install");
 
 export const hookUninstall = () => invoke<AppSnapshot>("hook.uninstall");
 
-export const configSet = (config: QueueConfig) =>
-  invoke<AppSnapshot>("config.set", { config });
+/** 只提交用户改动的字段；未提供的字段以磁盘当前值为准。 */
+export const configSet = (patch: Partial<QueueConfig>) =>
+  invoke<AppSnapshot>("config.set", { patch });
 
 export const systemOpenPath = (path: string) => invoke<void>("system.openPath", { path });

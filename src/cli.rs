@@ -1,6 +1,7 @@
 use crate::{
-    hook_installed, install_hook, invoke, snapshot, stop_all_busy, stop_pid, stop_slot,
-    uninstall_hook, Locale, QueueConfig, QueueMode, t,
+    console::ensure_utf8_console, hook_installed, install_hook, invoke, queue::snapshot_queue,
+    snapshot, stop_all_busy, stop_pid, stop_slot, uninstall_hook, Locale, QueueConfig, QueueMode,
+    SlotStop, t,
 };
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -24,8 +25,8 @@ enum Commands {
         mode: Option<String>,
         #[arg(short = 'p', long = "project-dir")]
         project_dir: Option<PathBuf>,
-        #[arg(long = "java-home-var")]
-        java_home_var: Option<String>,
+        #[arg(long = "java-home")]
+        java_home: Option<String>,
         #[arg(long = "wait-minutes")]
         wait_minutes: Option<u32>,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -46,8 +47,10 @@ enum Commands {
         max_parallel: Option<u32>,
         #[arg(long = "wait-minutes")]
         wait_minutes: Option<u32>,
-        #[arg(long = "java-home-var")]
-        java_home_var: Option<String>,
+        #[arg(long = "java-home")]
+        java_home: Option<String>,
+        #[arg(long = "jdk-root")]
+        jdk_root: Option<String>,
         #[arg(long)]
         mode: Option<String>,
         #[arg(long = "set-locale")]
@@ -69,6 +72,7 @@ fn resolve_locale(cli: Option<&str>) -> Locale {
 }
 
 pub fn main_cli() -> i32 {
+    ensure_utf8_console();
     let cli = Cli::parse();
     let locale = resolve_locale(cli.locale.as_deref());
     match run(cli, locale) {
@@ -85,13 +89,13 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
         Commands::Run {
             mode,
             project_dir,
-            java_home_var,
+            java_home,
             wait_minutes,
             gradle_args,
         } => invoke(
             mode.map(|m| QueueMode::parse(&m)),
             project_dir,
-            java_home_var,
+            java_home,
             wait_minutes,
             gradle_args,
             Some(locale),
@@ -143,6 +147,34 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                     );
                 }
             }
+            let jobs = snapshot_queue()?;
+            if jobs.is_empty() {
+                println!("[GradleQueue] {}", t(locale, "status_queue_empty"));
+            } else {
+                println!(
+                    "[GradleQueue] {} {}",
+                    t(locale, "status_queue_header"),
+                    jobs.len()
+                );
+                for job in &jobs {
+                    let state = if job.is_running() {
+                        t(locale, "status_job_running")
+                    } else {
+                        t(locale, "status_job_waiting")
+                    };
+                    println!(
+                        "  {}  pid={}  {}  {}",
+                        state,
+                        job.pid,
+                        crate::shorten_project_path(&job.project_dir),
+                        if job.gradle_args.is_empty() {
+                            "—"
+                        } else {
+                            job.gradle_args.as_str()
+                        }
+                    );
+                }
+            }
             println!(
                 "[GradleQueue] {}",
                 if hook_installed() {
@@ -170,8 +202,30 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                     );
                 }
             } else if let Some(index) = slot {
-                let pid = stop_slot(index, cfg.max_parallel)?;
-                println!("[GradleQueue] {}  pid={pid}", t(locale, "status_cleaned"));
+                match stop_slot(index, cfg.max_parallel)? {
+                    SlotStop::Stopped { pid } => {
+                        println!("[GradleQueue] {}  pid={pid}", t(locale, "status_cleaned"));
+                        return Ok(0);
+                    }
+                    SlotStop::Free { index } => {
+                        println!(
+                            "[GradleQueue] {} {}  {}",
+                            t(locale, "status_slot"),
+                            index,
+                            t(locale, "status_slot_free")
+                        );
+                        return Ok(1);
+                    }
+                    SlotStop::NotFound { index } => {
+                        println!(
+                            "[GradleQueue] {} {}  {}",
+                            t(locale, "status_slot"),
+                            index,
+                            t(locale, "status_slot_not_found")
+                        );
+                        return Ok(1);
+                    }
+                }
             } else if let Some(pid) = pid {
                 stop_pid(pid)?;
                 println!("[GradleQueue] {}  pid={pid}", t(locale, "status_cleaned"));
@@ -183,7 +237,8 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
         Commands::Config {
             max_parallel,
             wait_minutes,
-            java_home_var,
+            java_home,
+            jdk_root,
             mode,
             set_locale,
         } => {
@@ -195,9 +250,14 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
             if let Some(v) = wait_minutes {
                 cfg.wait_minutes = v.max(1);
             }
-            if let Some(ref v) = java_home_var {
+            if let Some(ref v) = java_home {
                 if !v.trim().is_empty() {
-                    cfg.java_home_var = v.clone();
+                    cfg.java_home = v.trim().to_string();
+                }
+            }
+            if let Some(ref v) = jdk_root {
+                if !v.trim().is_empty() {
+                    cfg.jdk_root = v.trim().to_string();
                 }
             }
             if let Some(ref v) = mode {
@@ -208,7 +268,8 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
             }
             let changing = max_parallel.is_some()
                 || wait_minutes.is_some()
-                || java_home_var.is_some()
+                || java_home.is_some()
+                || jdk_root.is_some()
                 || mode.is_some()
                 || set_locale.is_some();
             if changing {

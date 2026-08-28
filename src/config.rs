@@ -2,7 +2,7 @@ use crate::i18n::Locale;
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QueueMode {
@@ -58,8 +58,12 @@ impl QueueMode {
 pub struct QueueConfig {
     #[serde(default = "default_max_parallel")]
     pub max_parallel: u32,
-    #[serde(default = "default_java_home_var")]
-    pub java_home_var: String,
+    /// 直接指向 JDK 目录（含 bin\java.exe）。不兼容旧的环境变量名方案。
+    #[serde(default = "default_java_home")]
+    pub java_home: String,
+    /// JDK 扫描根目录：设置页下拉用它实时列出可用 JDK。
+    #[serde(default = "default_jdk_root")]
+    pub jdk_root: String,
     #[serde(default = "default_wait_minutes")]
     pub wait_minutes: u32,
     #[serde(default = "default_mode")]
@@ -72,14 +76,32 @@ pub struct QueueConfig {
     pub density: UiDensity,
 }
 
+/// 配置的部分字段补丁：窗口每次只写用户改动的字段，
+/// 其余字段以磁盘当前值为准，避免用过期快照覆盖并发的 CLI 修改。
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ConfigPatch {
+    pub max_parallel: Option<u32>,
+    pub java_home: Option<String>,
+    pub jdk_root: Option<String>,
+    pub wait_minutes: Option<u32>,
+    pub default_mode: Option<QueueMode>,
+    pub locale: Option<Locale>,
+    pub theme: Option<UiTheme>,
+    pub density: Option<UiDensity>,
+}
+
 const MAX_PARALLEL_CAP: u32 = 8;
 const WAIT_MINUTES_CAP: u32 = 120;
 
 fn default_max_parallel() -> u32 {
     2
 }
-fn default_java_home_var() -> String {
-    "JAVA_HOME_21".into()
+fn default_java_home() -> String {
+    "D:\\Dev\\Env\\Java\\jdk-21".into()
+}
+fn default_jdk_root() -> String {
+    "D:\\Dev\\Env\\Java".into()
 }
 fn default_wait_minutes() -> u32 {
     25
@@ -92,7 +114,8 @@ impl Default for QueueConfig {
     fn default() -> Self {
         Self {
             max_parallel: default_max_parallel(),
-            java_home_var: default_java_home_var(),
+            java_home: default_java_home(),
+            jdk_root: default_jdk_root(),
             wait_minutes: default_wait_minutes(),
             default_mode: default_mode(),
             locale: Locale::Zh,
@@ -129,6 +152,35 @@ impl QueueConfig {
         Ok(cfg)
     }
 
+    pub fn apply_patch(&self, patch: ConfigPatch) -> Self {
+        let mut next = self.clone();
+        if let Some(v) = patch.max_parallel {
+            next.max_parallel = v;
+        }
+        if let Some(v) = patch.java_home {
+            next.java_home = v;
+        }
+        if let Some(v) = patch.jdk_root {
+            next.jdk_root = v;
+        }
+        if let Some(v) = patch.wait_minutes {
+            next.wait_minutes = v;
+        }
+        if let Some(v) = patch.default_mode {
+            next.default_mode = v;
+        }
+        if let Some(v) = patch.locale {
+            next.locale = v;
+        }
+        if let Some(v) = patch.theme {
+            next.theme = v;
+        }
+        if let Some(v) = patch.density {
+            next.density = v;
+        }
+        next
+    }
+
     pub fn save(&self) -> anyhow::Result<()> {
         let path = paths::config_path();
         if let Some(dir) = path.parent() {
@@ -143,8 +195,12 @@ impl QueueConfig {
     fn normalize(&mut self) {
         self.max_parallel = self.max_parallel.clamp(1, MAX_PARALLEL_CAP);
         self.wait_minutes = self.wait_minutes.clamp(1, WAIT_MINUTES_CAP);
-        if self.java_home_var.trim().is_empty() {
-            self.java_home_var = default_java_home_var();
+        if self.jdk_root.trim().is_empty() {
+            self.jdk_root = default_jdk_root();
+        }
+        let jh = self.java_home.trim().to_string();
+        if jh.is_empty() || !Path::new(&jh).join("bin").join("java.exe").is_file() {
+            self.java_home = default_java_home();
         }
     }
 }

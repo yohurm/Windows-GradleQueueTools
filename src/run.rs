@@ -43,7 +43,7 @@ fn split_args(raw: &str) -> Vec<String> {
 pub fn invoke(
     mode: Option<QueueMode>,
     project_dir: Option<PathBuf>,
-    java_home_var: Option<String>,
+    java_home: Option<String>,
     wait_minutes: Option<u32>,
     gradle_args: Vec<String>,
     locale_override: Option<Locale>,
@@ -71,7 +71,7 @@ pub fn invoke(
             config.wait_minutes = w;
         }
     }
-    let java_var = java_home_var.unwrap_or_else(|| config.java_home_var.clone());
+    let java_path = java_home.unwrap_or_else(|| config.java_home.clone());
     let wrapper = match find_gradlew(&project) {
         Some(p) => p,
         None => {
@@ -80,7 +80,7 @@ pub fn invoke(
         }
     };
     let repo_root = wrapper.parent().unwrap_or(&project).to_path_buf();
-    let java_home = match envjava::resolve_java_home(&java_var) {
+    let java_home = match envjava::resolve_java_home(&java_path) {
         Ok(v) => v,
         Err(e) => {
             i18n::log(locale, "error_java", &e.to_string());

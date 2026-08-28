@@ -25,7 +25,7 @@ Gradle **没有**「整台机器只跑一套构建」的开关。`org.gradle.par
 - **内核回收锁**：`LockFileEx` / Java `FileChannel.lock`，进程被杀后槽位由内核释放，不靠信号量计数
 - **进程级清理**：窗口槽位行或 `stop --slot N` 结束占用进程及其子进程，内核随后释放锁
 - **Job Object**：`gradlew` 放进 `KILL_ON_JOB_CLOSE`，父进程退出时 wrapper 一起停；`BREAKAWAY_OK` 让 Gradle daemon 可以脱离，避免每次编译都杀掉 daemon
-- **JDK 不写死盘符**：从环境变量读取（默认 `JAVA_HOME_21`），Process → 用户 → 系统注册表
+- **JDK 直接路径**：`config.json` 的 `javaHome` 指向 JDK 目录（含 `bin\java.exe`）；设置页可从 `jdkRoot` 扫描出的列表实时选择或浏览任意目录，不再依赖环境变量名
 - **可选 init 钩子（默认不装）**：未安装时直接跑 `gradlew.bat` 与从前相同。只有显式 `install-hook` 或设置页点安装后，才会按 [Gradle Initialization Scripts](https://docs.gradle.org/current/userguide/init_scripts.html) 写到 `%GRADLE_USER_HOME%\init.d\`
 - **窗口**：Tauri + 系统 WebView2 + `@yohu/ui`；队列 / 槽位 / 设置。入队仍走同一份 exe 的 `run`
 - **中 / 英**：默认中文，窗口和 `config.json` 可切换
@@ -77,7 +77,7 @@ Release 包把 `assembleDebug` 换成 `assembleRelease`。等锁可能超过 10 
 `run` 常用参数：
 
 ```powershell
-gradle-queue.exe run --mode serial -p "<仓库>" --java-home-var JAVA_HOME_21 assembleDebug
+gradle-queue.exe run --mode serial -p "<仓库>" --java-home "D:\Dev\Env\Java\jdk-21" assembleDebug
 gradle-queue.exe run --mode parallel assembleDebug
 ```
 
@@ -106,7 +106,8 @@ gradle-queue.exe --locale en status
 ```json
 {
   "maxParallel": 2,
-  "javaHomeVar": "JAVA_HOME_21",
+  "javaHome": "D:\\Dev\\Env\\Java\\jdk-21",
+  "jdkRoot": "D:\\Dev\\Env\\Java",
   "waitMinutes": 25,
   "defaultMode": "Serial",
   "locale": "zh"
@@ -118,7 +119,8 @@ gradle-queue.exe --locale en status
 | `defaultMode` | `Serial`（占满全部槽，全机一套）或 `Parallel`（每个构建占 1 个槽） |
 | `maxParallel` | 并行槽数量，默认 2 |
 | `waitMinutes` | 等槽超时，超时非 0 退出 |
-| `javaHomeVar` | 用来展开 `JAVA_HOME` 的环境变量名 |
+| `javaHome` | JDK 目录绝对路径（含 `bin\java.exe`）；设置页可从扫描列表选择或浏览 |
+| `jdkRoot` | JDK 扫描根目录，设置页下拉实时列出其下的全部 JDK（版本从 release 文件读取） |
 | `locale` | `zh` 或 `en` |
 | `theme` | 窗口外观：`system`（默认）/ `light` / `dark`，CLI 忽略 |
 | `density` | 窗口密度：`comfortable`（默认）/ `compact`，CLI 忽略 |

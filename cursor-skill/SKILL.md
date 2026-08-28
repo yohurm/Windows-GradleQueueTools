@@ -24,7 +24,7 @@ D:\A_yoprogram\Github_Gallery\Windows-GradleQueueTools\target\release\gradle-que
 
 把 Gradle 任务写在 `run` 后面。需要 Release 时把 `assembleDebug` 换成 `assembleRelease`。
 
-本机环境变量使用 `JAVA_HOME_21`（可用 `--java-home-var` 覆盖）。
+JDK 由 `config.json` 的 `javaHome` 指定（当前 `D:\Dev\Env\Java\jdk-21`），可用 `--java-home <路径>` 单次覆盖。
 
 等锁可能超过 10 分钟：把该 Shell 调用的等待时间设到至少 25 分钟（与 `config.json` 的 `waitMinutes` 一致）。
 

@@ -60,7 +60,7 @@ export const queueStore = {
   },
   setStatus: (status: string) => setState("status", status),
   refresh: () => run(queueSnapshot),
-  saveConfig: (config: QueueConfig, ok?: string) => run(() => configSet(config), ok),
+  saveConfig: (patch: Partial<QueueConfig>, ok?: string) => run(() => configSet(patch), ok),
   installHook: (ok?: string) => run(hookInstall, ok),
   uninstallHook: (ok?: string) => run(hookUninstall, ok),
   enqueue: (req: EnqueueRequest, ok?: string) => run(() => queueEnqueue(req), ok),

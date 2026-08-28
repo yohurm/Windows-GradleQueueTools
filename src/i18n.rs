@@ -85,6 +85,18 @@ pub fn t(locale: Locale, key: &str) -> &'static str {
         (Locale::En, "status_hook_off") => "gradlew hook: OFF (only this tool is queued; default)",
         (Locale::Zh, "status_cleaned") => "已终止槽位进程",
         (Locale::En, "status_cleaned") => "Stopped slot process",
+        (Locale::Zh, "status_slot_free") => "空闲",
+        (Locale::En, "status_slot_free") => "is free",
+        (Locale::Zh, "status_slot_not_found") => "不存在",
+        (Locale::En, "status_slot_not_found") => "not found",
+        (Locale::Zh, "status_queue_header") => "队列作业",
+        (Locale::En, "status_queue_header") => "Queued jobs",
+        (Locale::Zh, "status_queue_empty") => "队列无作业",
+        (Locale::En, "status_queue_empty") => "Queue is empty",
+        (Locale::Zh, "status_job_waiting") => "等待",
+        (Locale::En, "status_job_waiting") => "Waiting",
+        (Locale::Zh, "status_job_running") => "运行中",
+        (Locale::En, "status_job_running") => "Running",
         _ => "?",
     }
 }

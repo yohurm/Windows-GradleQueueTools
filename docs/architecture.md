@@ -14,7 +14,7 @@
 | 语言 | 中文 | `config.json` 的 `locale` |
 | 外观 | 跟随系统 / 舒适密度 | 仅窗口；不影响 CLI |
 | Init 钩子 | **不安装** | 未执行 `install-hook` 时，直接跑 `gradlew.bat` 与从前完全相同。启动窗口、执行 `run`、保存配置都不会安装钩子 |
-| JDK | 环境变量 `JAVA_HOME_21` | 不写死盘符 |
+| JDK | `javaHome` 直接路径（默认 `D:\Dev\Env\Java\jdk-21`） | 设置页从 `jdkRoot` 扫描列表实时选择或浏览 |
 
 钩子是可选拦截，不是主路径。主路径永远是 `gradle-queue.exe run`。
 
@@ -134,7 +134,8 @@ run / 保存配置 / 打开窗口：都不写该文件
 ```json
 {
   "maxParallel": 2,
-  "javaHomeVar": "JAVA_HOME_21",
+  "javaHome": "D:\\Dev\\Env\\Java\\jdk-21",
+  "jdkRoot": "D:\\Dev\\Env\\Java",
   "waitMinutes": 25,
   "defaultMode": "Serial",
   "locale": "zh",
@@ -147,7 +148,7 @@ run / 保存配置 / 打开窗口：都不写该文件
 
 `theme` / `density` 只作用于窗口，CLI 忽略。
 
-JDK：Process → User → Machine 环境变量，展开 `REG_EXPAND_SZ`，校验 `bin\java.exe`。
+JDK：`config.javaHome` 直接指向 JDK 目录，校验 `bin\java.exe` 并规范化；`jdkRoot` 扫描生成设置页下拉的实时 JDK 列表（版本从各 JDK 的 `release` 文件读取，不启动 java）。不再使用环境变量名间接解析。
 
 `AppSnapshot` 是窗口传输包，在 `snapshot.rs` 从 L0/L1 读模型拼出。`QueueConfig` 是本机磁盘 JSON；`config.set` 原样写入同一 schema，不为 7 个字段再复制一份同义结构。首屏 `emptySnapshot()` 字段默认值必须与 `QueueConfig::default()` 一致。
 

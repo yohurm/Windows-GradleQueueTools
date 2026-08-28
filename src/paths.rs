@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
+use winreg::RegKey;
 
 pub fn queue_home() -> PathBuf {
     if let Ok(p) = std::env::var("WINDOWS_GRADLE_QUEUE_HOME") {
@@ -80,8 +82,48 @@ pub fn hook_path() -> PathBuf {
         .join("windows-gradle-queue.gradle")
 }
 
+/// 通用环境变量读取：进程 → 用户注册表 → 机器注册表，展开 REG_EXPAND_SZ。
+/// 用于 GRADLE_USER_HOME 等路径类变量；JDK 不再走环境变量方案。
 fn env_from_registry(name: &str) -> Option<String> {
-    crate::envjava::read_user_or_machine(name)
+    if let Ok(v) = std::env::var(name) {
+        let t = v.trim();
+        if !t.is_empty() {
+            return Some(expand_env(t));
+        }
+    }
+    read_registry_env(HKEY_CURRENT_USER, "Environment", name)
+        .or_else(|| {
+            read_registry_env(
+                HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+                name,
+            )
+        })
+        .map(|v| expand_env(v.trim()))
+        .filter(|v| !v.is_empty())
+}
+
+fn read_registry_env(hive: winreg::HKEY, path: &str, name: &str) -> Option<String> {
+    let key = RegKey::predef(hive)
+        .open_subkey_with_flags(path, KEY_READ)
+        .ok()?;
+    key.get_value(name).ok()
+}
+
+fn expand_env(raw: &str) -> String {
+    let wide: Vec<u16> = raw.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut buf = vec![0u16; 32 * 1024];
+    let n = unsafe {
+        windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW(
+            wide.as_ptr(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+        )
+    };
+    if n == 0 || (n as usize) > buf.len() {
+        return raw.to_string();
+    }
+    String::from_utf16_lossy(&buf[..n as usize - 1])
 }
 
 /// `D:\A_yoprogram\Github_Gallery\Foo` -> `D:\A_yoprogram\...\Foo`

@@ -1,11 +1,28 @@
 use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::GetFileType;
 use windows_sys::Win32::System::Console::{
-    AttachConsole, FreeConsole, GetConsoleProcessList, GetStdHandle, ATTACH_PARENT_PROCESS,
-    STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    AttachConsole, FreeConsole, GetConsoleProcessList, GetStdHandle, SetConsoleCP,
+    SetConsoleOutputCP, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+    STD_OUTPUT_HANDLE,
 };
 
 const FILE_TYPE_UNKNOWN: u32 = 0x0000;
+const FILE_TYPE_CHAR: u32 = 0x0002;
+const CP_UTF8: u32 = 65001;
+
+/// 交互终端下把控制台代码页切到 UTF-8（等价 `chcp 65001`），让
+/// `[GradleQueue]` 中文日志在 zh 系统（默认 cp936）不变成乱码。
+/// 仅当 stdout 直连控制台（FILE_TYPE_CHAR）时生效；
+/// 重定向到管道/文件时不动调用方终端。
+pub fn ensure_utf8_console() {
+    unsafe {
+        let out = GetStdHandle(STD_OUTPUT_HANDLE);
+        if GetFileType(out) == FILE_TYPE_CHAR {
+            let _ = SetConsoleOutputCP(CP_UTF8);
+            let _ = SetConsoleCP(CP_UTF8);
+        }
+    }
+}
 
 /// Explorer 双击会分到一个只属于本进程的控制台。此时关掉黑框，避免窗口模式闪一下。
 /// 从已有终端启动时控制台上还有父进程，不要 FreeConsole，否则会把调用方终端拆掉。

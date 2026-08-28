@@ -17,17 +17,23 @@ pub fn stop_pid(pid: u32) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-pub fn stop_slot(index: u32, max_parallel: u32) -> anyhow::Result<u32> {
+pub enum SlotStop {
+    Stopped { pid: u32 },
+    Free { index: u32 },
+    NotFound { index: u32 },
+}
+
+pub fn stop_slot(index: u32, max_parallel: u32) -> anyhow::Result<SlotStop> {
     let rows = lock::snapshot(max_parallel)?;
     let Some(row) = rows.iter().find(|r| r.index == index) else {
-        anyhow::bail!("slot {index} not found");
+        return Ok(SlotStop::NotFound { index });
     };
     if !row.busy {
-        anyhow::bail!("slot {index} is free");
+        return Ok(SlotStop::Free { index });
     }
     let pid = row.pid.unwrap_or(0);
     stop_pid(pid)?;
-    Ok(pid)
+    Ok(SlotStop::Stopped { pid })
 }
 
 pub fn stop_all_busy(max_parallel: u32) -> anyhow::Result<Vec<u32>> {

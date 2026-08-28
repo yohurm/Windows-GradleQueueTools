@@ -72,9 +72,11 @@ const STRINGS = {
   },
   max_parallel: { zh: "最大并行", en: "Max parallel" },
   wait_minutes: { zh: "等待（分钟）", en: "Wait (min)" },
-  java_home_var: { zh: "JAVA_HOME 变量", en: "JAVA_HOME var" },
   jdk: { zh: "JDK", en: "JDK" },
   jdk_missing: { zh: "JDK 未找到", en: "JDK missing" },
+  jdk_browse: { zh: "浏览…", en: "Browse…" },
+  jdk_rescan: { zh: "重新扫描", en: "Rescan" },
+  jdk_scan_root: { zh: "扫描目录", en: "Scan folder" },
   hook_on: { zh: "已安装（直接跑 gradlew 也会排队）", en: "Installed (raw gradlew is queued)" },
   hook_off: { zh: "未安装（默认；仅本工具排队）", en: "Not installed (default; only this tool is queued)" },
   hook_default: {

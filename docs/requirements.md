@@ -4,7 +4,7 @@
 
 本机多个 Cursor Agent 会同时对多个 Android 仓库执行 `gradlew`。两套全量编译抢 CPU/磁盘，容易拖到 Agent 约 10 分钟超时。
 
-JDK 路径因机器而异，不能写进各业务仓库。各机已配置 `JAVA_HOME_21` 等环境变量。
+JDK 路径因机器而异，不能写进各业务仓库。本工具 `config.json` 的 `javaHome` 直接存 JDK 目录绝对路径，设置页可从 `jdkRoot` 扫描出的列表实时选择或浏览任意目录。
 
 本工具是本机统一入口，不进各业务 Git 仓库。
 
@@ -13,7 +13,7 @@ JDK 路径因机器而异，不能写进各业务仓库。各机已配置 `JAVA_
 1. Agent / 脚本编译 Android 工程时，调用 `gradle-queue.exe run`，而不是直接跑仓库里的 `gradlew.bat`。窗口与 Agent 共用这一个 exe。
 2. 默认串行：同一时刻全机只跑一套 Gradle。
 3. 可选有限并行：最多 N 套同时跑（默认 N=2）。
-4. 不写死盘符。Gradle 使用的 JDK 来自环境变量（默认 `JAVA_HOME_21`）。
+4. JDK 由 `config.json` 的 `javaHome` 直接指定（默认 `D:\Dev\Env\Java\jdk-21`），校验 `bin\java.exe`；`jdkRoot` 扫描生成设置页实时下拉列表。不依赖环境变量名间接解析。
 5. Agent 被杀后，锁由内核回收，不能一直占到重启。
 6. **可选**用户级 Gradle init 钩子：**默认不安装**。未安装时直接跑 `gradlew.bat` 与从前完全相同；只有显式 `install-hook` 或设置页点安装后才拦截。打开窗口、执行 `run`、保存配置都不得安装钩子。
 7. 本机窗口（Tauri + 系统 WebView2 + `@yohu/ui`）：查看队列与槽位、改串行/并行与等待时间、切换中/英文与外观、可选安装或卸载钩子。

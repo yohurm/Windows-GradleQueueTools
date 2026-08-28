@@ -5,7 +5,7 @@ use std::process::Command;
 
 use gradle_queue::{
     cancel_item, move_item, preview_tasks, scan_tasks, set_gradle_args, stop_all_busy, stop_pid,
-    t, QueueConfig,
+    t, ConfigPatch, QueueConfig,
 };
 use serde::Deserialize;
 
@@ -62,7 +62,7 @@ pub fn queue_preview_tasks(project_dir: String) -> Result<gradle_queue::TaskScan
 #[tauri::command(rename = "queue.scanTasks")]
 pub fn queue_scan_tasks(project_dir: String) -> Result<gradle_queue::TaskScan, String> {
     let cfg = QueueConfig::load().map_err(err)?;
-    Ok(scan_tasks(Path::new(project_dir.trim()), &cfg.java_home_var))
+    Ok(scan_tasks(Path::new(project_dir.trim()), &cfg.java_home))
 }
 
 #[tauri::command(rename = "slots.stopPid")]
@@ -93,7 +93,9 @@ pub fn hook_uninstall() -> Result<AppSnapshot, String> {
 }
 
 #[tauri::command(rename = "config.set")]
-pub fn config_set(config: QueueConfig) -> Result<AppSnapshot, String> {
+pub fn config_set(patch: ConfigPatch) -> Result<AppSnapshot, String> {
+    let mut config = QueueConfig::load().map_err(err)?;
+    config = config.apply_patch(patch);
     config.save().map_err(err)?;
     snapshot::load()
 }
