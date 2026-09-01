@@ -2,7 +2,7 @@ use crate::i18n::Locale;
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QueueMode {
@@ -58,12 +58,18 @@ impl QueueMode {
 pub struct QueueConfig {
     #[serde(default = "default_max_parallel")]
     pub max_parallel: u32,
-    /// 直接指向 JDK 目录（含 bin\java.exe）。不兼容旧的环境变量名方案。
-    #[serde(default = "default_java_home")]
+    /// 本机 JAVA_HOME（设置页可改）。只写入配置，不作为编译默认。
+    #[serde(default)]
     pub java_home: String,
-    /// JDK 扫描根目录：设置页下拉用它实时列出可用 JDK。
+    /// 兼容旧配置：写入时与 jdkRoots[0] 同步。
     #[serde(default = "default_jdk_root")]
     pub jdk_root: String,
+    /// JDK 扫描根（每个根只扫自身 + 一层子目录）。
+    #[serde(default)]
+    pub jdk_roots: Vec<String>,
+    /// 是否并入常见安装位置 / JAVA_HOME* / JavaSoft 注册表（默认开）。
+    #[serde(default = "default_scan_well_known")]
+    pub scan_well_known_jdks: bool,
     #[serde(default = "default_wait_minutes")]
     pub wait_minutes: u32,
     #[serde(default = "default_mode")]
@@ -84,6 +90,8 @@ pub struct ConfigPatch {
     pub max_parallel: Option<u32>,
     pub java_home: Option<String>,
     pub jdk_root: Option<String>,
+    pub jdk_roots: Option<Vec<String>>,
+    pub scan_well_known_jdks: Option<bool>,
     pub wait_minutes: Option<u32>,
     pub default_mode: Option<QueueMode>,
     pub locale: Option<Locale>,
@@ -97,11 +105,11 @@ const WAIT_MINUTES_CAP: u32 = 120;
 fn default_max_parallel() -> u32 {
     2
 }
-fn default_java_home() -> String {
-    "D:\\Dev\\Env\\Java\\jdk-21".into()
-}
 fn default_jdk_root() -> String {
     "D:\\Dev\\Env\\Java".into()
+}
+fn default_scan_well_known() -> bool {
+    true
 }
 fn default_wait_minutes() -> u32 {
     25
@@ -114,8 +122,10 @@ impl Default for QueueConfig {
     fn default() -> Self {
         Self {
             max_parallel: default_max_parallel(),
-            java_home: default_java_home(),
+            java_home: String::new(),
             jdk_root: default_jdk_root(),
+            jdk_roots: vec![default_jdk_root()],
+            scan_well_known_jdks: default_scan_well_known(),
             wait_minutes: default_wait_minutes(),
             default_mode: default_mode(),
             locale: Locale::Zh,
@@ -143,7 +153,10 @@ impl QueueConfig {
                 if let Some(dir) = path.parent() {
                     fs::create_dir_all(dir)?;
                 }
-                fs::write(&path, serde_json::to_string_pretty(&QueueConfig::default())?)?;
+                fs::write(
+                    &path,
+                    serde_json::to_string_pretty(&QueueConfig::default())?,
+                )?;
             }
         }
         let raw = fs::read_to_string(&path)?;
@@ -160,8 +173,13 @@ impl QueueConfig {
         if let Some(v) = patch.java_home {
             next.java_home = v;
         }
-        if let Some(v) = patch.jdk_root {
-            next.jdk_root = v;
+        if let Some(v) = patch.jdk_roots {
+            next.jdk_roots = v;
+        } else if let Some(v) = patch.jdk_root {
+            next.jdk_roots = vec![v];
+        }
+        if let Some(v) = patch.scan_well_known_jdks {
+            next.scan_well_known_jdks = v;
         }
         if let Some(v) = patch.wait_minutes {
             next.wait_minutes = v;
@@ -195,12 +213,26 @@ impl QueueConfig {
     fn normalize(&mut self) {
         self.max_parallel = self.max_parallel.clamp(1, MAX_PARALLEL_CAP);
         self.wait_minutes = self.wait_minutes.clamp(1, WAIT_MINUTES_CAP);
-        if self.jdk_root.trim().is_empty() {
-            self.jdk_root = default_jdk_root();
+        self.java_home = self.java_home.trim().to_string();
+        let mut roots: Vec<String> = self
+            .jdk_roots
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if roots.is_empty() && !self.jdk_root.trim().is_empty() {
+            roots.push(self.jdk_root.trim().to_string());
         }
-        let jh = self.java_home.trim().to_string();
-        if jh.is_empty() || !Path::new(&jh).join("bin").join("java.exe").is_file() {
-            self.java_home = default_java_home();
+        if roots.is_empty() {
+            roots.push(default_jdk_root());
         }
+        let mut seen = Vec::new();
+        for root in roots {
+            if !seen.iter().any(|s: &String| s.eq_ignore_ascii_case(&root)) {
+                seen.push(root);
+            }
+        }
+        self.jdk_roots = seen;
+        self.jdk_root = self.jdk_roots[0].clone();
     }
 }

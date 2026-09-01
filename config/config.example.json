@@ -2,8 +2,12 @@
     "theme":  "system",
     "waitMinutes":  25,
     "defaultMode":  "Serial",
-    "javaHome":  "D:\\Dev\\Env\\Java\\jdk-21",
+    "javaHome":  "",
     "jdkRoot":  "D:\\Dev\\Env\\Java",
+    "jdkRoots":  [
+        "D:\\Dev\\Env\\Java"
+    ],
+    "scanWellKnownJdks":  true,
     "maxParallel":  2,
     "locale":  "zh",
     "density":  "comfortable"

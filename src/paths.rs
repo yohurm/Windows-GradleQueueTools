@@ -82,8 +82,36 @@ pub fn hook_path() -> PathBuf {
         .join("windows-gradle-queue.gradle")
 }
 
+/// 用户 + 机器注册表 Environment 里的全部值（展开 REG_EXPAND_SZ）。
+/// JDK 清单把 JAVA_HOME / JAVA_HOME_* 当发现源，不把它们当成选中结果。
+pub(crate) fn iter_registry_env_values() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    push_registry_env(&mut out, HKEY_CURRENT_USER, "Environment");
+    push_registry_env(
+        &mut out,
+        HKEY_LOCAL_MACHINE,
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+    );
+    out
+}
+
+fn push_registry_env(out: &mut Vec<(String, String)>, hive: winreg::HKEY, path: &str) {
+    let Ok(key) = RegKey::predef(hive).open_subkey_with_flags(path, KEY_READ) else {
+        return;
+    };
+    for (name, _) in key.enum_values().filter_map(Result::ok) {
+        let Ok(raw) = key.get_value::<String, _>(&name) else {
+            continue;
+        };
+        let expanded = expand_env(raw.trim());
+        if !name.is_empty() && !expanded.is_empty() {
+            out.push((name, expanded));
+        }
+    }
+}
+
 /// 通用环境变量读取：进程 → 用户注册表 → 机器注册表，展开 REG_EXPAND_SZ。
-/// 用于 GRADLE_USER_HOME 等路径类变量；JDK 不再走环境变量方案。
+/// 用于 GRADLE_USER_HOME 等路径类变量。
 fn env_from_registry(name: &str) -> Option<String> {
     if let Ok(v) = std::env::var(name) {
         let t = v.trim();
@@ -157,6 +185,9 @@ pub fn shorten_project_path(raw: &str) -> String {
             _ => {}
         }
     }
-    format!("{prefix}{}\\...\\{}", normals[0], normals[normals.len() - 1])
+    format!(
+        "{prefix}{}\\...\\{}",
+        normals[0],
+        normals[normals.len() - 1]
+    )
 }
-

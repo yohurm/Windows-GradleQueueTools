@@ -50,7 +50,10 @@ pub struct JobQueue {
 pub enum QueuePoll {
     Gone,
     Cancelled,
-    Active { may_acquire: bool, gradle_args: String },
+    Active {
+        may_acquire: bool,
+        gradle_args: String,
+    },
 }
 
 pub struct QueueGuard {

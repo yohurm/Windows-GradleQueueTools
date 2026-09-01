@@ -197,9 +197,8 @@ pub fn try_acquire(
     current_task: &str,
 ) -> anyhow::Result<Option<SlotGuard>> {
     Ok(
-        try_lock_slots(mode, max_parallel, owner_pid, project_dir, current_task)?.map(|slots| {
-            SlotGuard { slots, locale }
-        }),
+        try_lock_slots(mode, max_parallel, owner_pid, project_dir, current_task)?
+            .map(|slots| SlotGuard { slots, locale }),
     )
 }
 

@@ -10,7 +10,11 @@ pub fn is_installed() -> bool {
 pub fn install(locale: Locale) -> anyhow::Result<std::path::PathBuf> {
     let template = paths::hook_template_path();
     if !template.is_file() {
-        anyhow::bail!("{}: {}", i18n::t(locale, "hook_missing"), template.display());
+        anyhow::bail!(
+            "{}: {}",
+            i18n::t(locale, "hook_missing"),
+            template.display()
+        );
     }
     let hook_path = paths::hook_path();
     if let Some(dir) = hook_path.parent() {

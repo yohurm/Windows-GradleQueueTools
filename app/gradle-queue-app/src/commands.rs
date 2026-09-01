@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gradle_queue::{
-    cancel_item, move_item, preview_tasks, scan_tasks, set_gradle_args, stop_all_busy, stop_pid,
-    t, ConfigPatch, QueueConfig,
+    cancel_item, move_item, preview_tasks, scan_tasks, set_gradle_args, stop_all_busy, stop_pid, t,
+    ConfigPatch, QueueConfig,
 };
 use serde::Deserialize;
 
@@ -32,7 +32,11 @@ pub fn queue_snapshot() -> Result<AppSnapshot, String> {
 
 #[tauri::command(rename = "queue.enqueue")]
 pub fn queue_enqueue(req: EnqueueRequest) -> Result<AppSnapshot, String> {
-    worker::spawn_run(req.project_dir.trim(), req.task.trim(), req.extra_args.trim())?;
+    worker::spawn_run(
+        req.project_dir.trim(),
+        req.task.trim(),
+        req.extra_args.trim(),
+    )?;
     snapshot::load()
 }
 
@@ -61,8 +65,7 @@ pub fn queue_preview_tasks(project_dir: String) -> Result<gradle_queue::TaskScan
 
 #[tauri::command(rename = "queue.scanTasks")]
 pub fn queue_scan_tasks(project_dir: String) -> Result<gradle_queue::TaskScan, String> {
-    let cfg = QueueConfig::load().map_err(err)?;
-    Ok(scan_tasks(Path::new(project_dir.trim()), &cfg.java_home))
+    Ok(scan_tasks(Path::new(project_dir.trim())))
 }
 
 #[tauri::command(rename = "slots.stopPid")]
@@ -113,6 +116,9 @@ pub fn system_open_path(path: String) -> Result<(), String> {
         let _ = std::fs::create_dir_all(&target);
         target.as_path()
     };
-    Command::new("explorer.exe").arg(open).spawn().map_err(err)?;
+    Command::new("explorer.exe")
+        .arg(open)
+        .spawn()
+        .map_err(err)?;
     Ok(())
 }

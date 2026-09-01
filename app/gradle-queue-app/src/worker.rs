@@ -23,11 +23,12 @@ pub fn spawn_run(project_dir: &str, task: &str, extra_args: &str) -> Result<(), 
         .arg(cfg.default_mode.as_str())
         .arg("-p")
         .arg(project_dir)
-        .arg("--java-home")
-        .arg(&cfg.java_home)
         .arg("--")
         .arg(task);
-    for token in extra_args.split_whitespace().filter(|token| !token.is_empty()) {
+    for token in extra_args
+        .split_whitespace()
+        .filter(|token| !token.is_empty())
+    {
         cmd.arg(token);
     }
     cmd.creation_flags(CREATE_NEW_CONSOLE);

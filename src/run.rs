@@ -1,9 +1,9 @@
 use crate::config::{QueueConfig, QueueMode};
-use crate::envjava;
 use crate::i18n::{self, Locale};
 use crate::job;
 use crate::lock;
 use crate::queue::{self, QueuePoll};
+use crate::toolchain;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -71,7 +71,6 @@ pub fn invoke(
             config.wait_minutes = w;
         }
     }
-    let java_path = java_home.unwrap_or_else(|| config.java_home.clone());
     let wrapper = match find_gradlew(&project) {
         Some(p) => p,
         None => {
@@ -80,13 +79,27 @@ pub fn invoke(
         }
     };
     let repo_root = wrapper.parent().unwrap_or(&project).to_path_buf();
-    let java_home = match envjava::resolve_java_home(&java_path) {
-        Ok(v) => v,
-        Err(e) => {
-            i18n::log(locale, "error_java", &e.to_string());
-            return Ok(3);
+    let pin = java_home
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let matched = match toolchain::resolve_toolchain(
+        &repo_root,
+        &config.jdk_roots,
+        config.scan_well_known_jdks,
+        Some(config.java_home.as_str()),
+        pin,
+    ) {
+        Ok(ok) => {
+            toolchain::log_match(locale, &ok);
+            ok
+        }
+        Err(err) => {
+            toolchain::log_match_error(locale, &err);
+            return Ok(err.exit_code());
         }
     };
+    let java_home = matched.jdk.path.clone();
 
     let args_text = gradle_args.join(" ");
     let ticket = queue::register(&repo_root, &args_text, mode)?;

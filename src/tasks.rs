@@ -1,5 +1,7 @@
-use crate::envjava;
+use crate::config::QueueConfig;
+use crate::jdk_inventory;
 use crate::run::find_gradlew;
+use crate::toolchain;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::os::windows::process::CommandExt;
@@ -38,12 +40,39 @@ pub fn preview_tasks(project_dir: &Path) -> TaskScan {
     }
 }
 
-pub fn scan_tasks(project_dir: &Path, java_home: &str) -> TaskScan {
+pub fn scan_tasks(project_dir: &Path) -> TaskScan {
     let mut scan = preview_tasks(project_dir);
     if !scan.has_wrapper {
         return scan;
     }
-    match list_gradle_tasks(project_dir, java_home) {
+    let cfg = match QueueConfig::load() {
+        Ok(c) => c,
+        Err(err) => {
+            scan.pending = false;
+            scan.error = Some(err.to_string());
+            return scan;
+        }
+    };
+    let wrapper = match find_gradlew(project_dir) {
+        Some(p) => p,
+        None => return scan,
+    };
+    let repo = wrapper.parent().unwrap_or(project_dir);
+    let java_home = match toolchain::resolve_toolchain(
+        repo,
+        &cfg.jdk_roots,
+        cfg.scan_well_known_jdks,
+        Some(cfg.java_home.as_str()),
+        None,
+    ) {
+        Ok(ok) => ok.jdk.path,
+        Err(err) => {
+            scan.pending = false;
+            scan.error = Some(toolchain::format_match_error(cfg.locale, &err));
+            return scan;
+        }
+    };
+    match list_gradle_tasks(project_dir, &java_home) {
         Ok(tasks) if !tasks.is_empty() => {
             scan.tasks = tasks;
             scan.pending = false;
@@ -73,9 +102,8 @@ pub fn heuristic_gradle_tasks(project_dir: &Path) -> Vec<String> {
 }
 
 pub fn list_gradle_tasks(project_dir: &Path, java_home: &str) -> anyhow::Result<Vec<String>> {
-    let wrapper = find_gradlew(project_dir).ok_or_else(|| {
-        anyhow::anyhow!("gradlew.bat not found")
-    })?;
+    let wrapper =
+        find_gradlew(project_dir).ok_or_else(|| anyhow::anyhow!("gradlew.bat not found"))?;
     let repo = wrapper.parent().unwrap_or(project_dir);
     let mut names = android_heuristic_tasks(repo);
     if let Ok(from_gradle) = query_gradle_tasks(&wrapper, repo, java_home) {
@@ -86,13 +114,12 @@ pub fn list_gradle_tasks(project_dir: &Path, java_home: &str) -> anyhow::Result<
     Ok(sort_tasks(names))
 }
 
-fn query_gradle_tasks(
-    wrapper: &Path,
-    repo: &Path,
-    java_home: &str,
-) -> anyhow::Result<Vec<String>> {
-    let java_home = envjava::resolve_java_home(java_home)?;
-    let path = format!("{java_home}\\bin;{}", std::env::var("PATH").unwrap_or_default());
+fn query_gradle_tasks(wrapper: &Path, repo: &Path, java_home: &str) -> anyhow::Result<Vec<String>> {
+    let java_home = jdk_inventory::resolve_java_home(java_home)?;
+    let path = format!(
+        "{java_home}\\bin;{}",
+        std::env::var("PATH").unwrap_or_default()
+    );
     let output = Command::new(wrapper)
         .args(["tasks", "--console=plain"])
         .current_dir(repo)
@@ -105,7 +132,10 @@ fn query_gradle_tasks(
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() && parse_task_lines(&stdout).is_empty() {
-        anyhow::bail!("{}", stderr.lines().last().unwrap_or("gradlew tasks failed"));
+        anyhow::bail!(
+            "{}",
+            stderr.lines().last().unwrap_or("gradlew tasks failed")
+        );
     }
     Ok(parse_task_lines(&stdout))
 }
@@ -222,9 +252,24 @@ fn capture_block_ids(text: &str, header: &str) -> Vec<String> {
     }
     let body = &slice[brace + 1..end];
     let skip = [
-        "debug", "release", "initWith", "matchingFallbacks", "dimension", "applicationIdSuffix",
-        "versionNameSuffix", "signingConfig", "minifyEnabled", "proguardFiles", "ndk", "jniDebuggable",
-        "isMinifyEnabled", "isDebuggable", "create", "getByName", "maybeCreate", "named",
+        "debug",
+        "release",
+        "initWith",
+        "matchingFallbacks",
+        "dimension",
+        "applicationIdSuffix",
+        "versionNameSuffix",
+        "signingConfig",
+        "minifyEnabled",
+        "proguardFiles",
+        "ndk",
+        "jniDebuggable",
+        "isMinifyEnabled",
+        "isDebuggable",
+        "create",
+        "getByName",
+        "maybeCreate",
+        "named",
     ];
     let mut ids = Vec::new();
     for line in body.lines() {
@@ -265,7 +310,13 @@ fn cap(raw: &str) -> String {
 fn sort_tasks(names: Vec<String>) -> Vec<String> {
     let mut set: BTreeSet<String> = names.into_iter().collect();
     let mut ordered = Vec::new();
-    for prefer in ["assembleDebug", "assembleRelease", "assemble", "clean", "build"] {
+    for prefer in [
+        "assembleDebug",
+        "assembleRelease",
+        "assemble",
+        "clean",
+        "build",
+    ] {
         if set.remove(prefer) {
             ordered.push(prefer.to_string());
         }

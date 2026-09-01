@@ -1,7 +1,7 @@
 use crate::{
     console::ensure_utf8_console, hook_installed, install_hook, invoke, queue::snapshot_queue,
-    snapshot, stop_all_busy, stop_pid, stop_slot, uninstall_hook, Locale, QueueConfig, QueueMode,
-    SlotStop, t,
+    snapshot, stop_all_busy, stop_pid, stop_slot, t, uninstall_hook, Locale, QueueConfig,
+    QueueMode, SlotStop,
 };
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -25,7 +25,7 @@ enum Commands {
         mode: Option<String>,
         #[arg(short = 'p', long = "project-dir")]
         project_dir: Option<PathBuf>,
-        #[arg(long = "java-home")]
+        #[arg(long = "java-home", help = "Pin a JDK for this run only (must be compatible)")]
         java_home: Option<String>,
         #[arg(long = "wait-minutes")]
         wait_minutes: Option<u32>,
@@ -47,10 +47,15 @@ enum Commands {
         max_parallel: Option<u32>,
         #[arg(long = "wait-minutes")]
         wait_minutes: Option<u32>,
-        #[arg(long = "java-home")]
+        #[arg(
+            long = "java-home",
+            help = "Save JAVA_HOME in config (not used as compile default)"
+        )]
         java_home: Option<String>,
         #[arg(long = "jdk-root")]
         jdk_root: Option<String>,
+        #[arg(long = "scan-well-known")]
+        scan_well_known: Option<String>,
         #[arg(long)]
         mode: Option<String>,
         #[arg(long = "set-locale")]
@@ -66,9 +71,7 @@ fn resolve_locale(cli: Option<&str>) -> Locale {
     if let Some(raw) = cli {
         return Locale::parse(raw);
     }
-    QueueConfig::load()
-        .map(|c| c.locale)
-        .unwrap_or_default()
+    QueueConfig::load().map(|c| c.locale).unwrap_or_default()
 }
 
 pub fn main_cli() -> i32 {
@@ -239,6 +242,7 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
             wait_minutes,
             java_home,
             jdk_root,
+            scan_well_known,
             mode,
             set_locale,
         } => {
@@ -251,14 +255,18 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                 cfg.wait_minutes = v.max(1);
             }
             if let Some(ref v) = java_home {
-                if !v.trim().is_empty() {
-                    cfg.java_home = v.trim().to_string();
-                }
+                cfg.java_home = v.trim().to_string();
             }
             if let Some(ref v) = jdk_root {
                 if !v.trim().is_empty() {
-                    cfg.jdk_root = v.trim().to_string();
+                    cfg.jdk_roots = vec![v.trim().to_string()];
                 }
+            }
+            if let Some(ref v) = scan_well_known {
+                cfg.scan_well_known_jdks = matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | "on"
+                );
             }
             if let Some(ref v) = mode {
                 cfg.default_mode = QueueMode::parse(v);
@@ -270,6 +278,7 @@ fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                 || wait_minutes.is_some()
                 || java_home.is_some()
                 || jdk_root.is_some()
+                || scan_well_known.is_some()
                 || mode.is_some()
                 || set_locale.is_some();
             if changing {
