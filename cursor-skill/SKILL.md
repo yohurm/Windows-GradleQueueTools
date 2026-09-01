@@ -24,7 +24,7 @@ D:\A_yoprogram\Github_Gallery\Windows-GradleQueueTools\target\release\gradle-que
 
 把 Gradle 任务写在 `run` 后面。需要 Release 时把 `assembleDebug` 换成 `assembleRelease`。
 
-JDK 由 `config.json` 的 `javaHome` 指定（当前 `D:\Dev\Env\Java\jdk-21`），可用 `--java-home <路径>` 单次覆盖。
+`run` 在占槽前读取该仓库 Wrapper 的 Gradle 版本，从本机 JDK 清单里**自动**匹配兼容版本（优先更高 LTS），并设置子进程 `JAVA_HOME`。不要传 `--java-home`，除非要钉死某个**已经兼容**的目录。设置里的 `javaHome` 只是本机记录，不会拿来默认编译。匹配失败会打印已发现的 JDK 与需要的 Java 区间，退出码 3，不占槽。
 
 等锁可能超过 10 分钟：把该 Shell 调用的等待时间设到至少 25 分钟（与 `config.json` 的 `waitMinutes` 一致）。
 

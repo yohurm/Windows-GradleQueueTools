@@ -14,7 +14,8 @@
 | 语言 | 中文 | `config.json` 的 `locale` |
 | 外观 | 跟随系统 / 舒适密度 | 仅窗口；不影响 CLI |
 | Init 钩子 | **不安装** | 未执行 `install-hook` 时，直接跑 `gradlew.bat` 与从前完全相同。启动窗口、执行 `run`、保存配置都不会安装钩子 |
-| JDK | `javaHome` 直接路径（默认 `D:\Dev\Env\Java\jdk-21`） | 设置页从 `jdkRoot` 扫描列表实时选择或浏览 |
+| JDK | 按仓库 Wrapper **自动**匹配 | 设置页可记录 JAVA_HOME 与扫描根；JAVA_HOME 不作为编译默认。仅 `run --java-home` 可钉死 |
+
 
 钩子是可选拦截，不是主路径。主路径永远是 `gradle-queue.exe run`。
 
@@ -31,7 +32,10 @@ View（Solid 页面）
   → domain（gradle-queue crate：占槽、队列、run、stop、hook 文件）
 
 domain 内部：
-  L0  槽位 + 队列   slot-N.lock / queue.json
+  T0  JDK 清单     设置里的扫描根 + 可选常见位置（不启动 java、不爬整盘）
+  T1  工程需求     只读 gradle-wrapper.properties（可选 AGP/JavaVersion 抬下限）
+  T2  匹配/诊断    清单 ∩ Java 区间；失败则不占槽
+  L0  槽位 + 队列   slot-N.lock / queue.json（仅 T2 成功之后才登记）
   L1  配置/文案     config.json + locale
   L2  Init 钩子     可选；默认不存在该文件
 ```
@@ -64,8 +68,9 @@ domain 内部：
 gradle-queue.exe run -p <仓库> assembleDebug
   → app/src/main.rs（有参数）→ attach_parent → gradle_queue::main_cli
   → src/cli.rs → src/run.rs invoke()
+  → T0 浅扫 JDK 清单、T1 读 Wrapper、T2 匹配（失败则退出码 3/4，不占槽）
   → L0 登记 queue.json、Enter 槽位
-  → 启动该仓库 gradlew.bat（WINDOWS_GRADLE_QUEUE_HELD=1）
+  → 启动该仓库 gradlew.bat（WINDOWS_GRADLE_QUEUE_HELD=1，JAVA_HOME=匹配到的 JDK）
   → Drop 释放锁
 ```
 
@@ -134,8 +139,10 @@ run / 保存配置 / 打开窗口：都不写该文件
 ```json
 {
   "maxParallel": 2,
-  "javaHome": "D:\\Dev\\Env\\Java\\jdk-21",
+  "javaHome": "",
   "jdkRoot": "D:\\Dev\\Env\\Java",
+  "jdkRoots": ["D:\\Dev\\Env\\Java"],
+  "scanWellKnownJdks": true,
   "waitMinutes": 25,
   "defaultMode": "Serial",
   "locale": "zh",
@@ -148,7 +155,7 @@ run / 保存配置 / 打开窗口：都不写该文件
 
 `theme` / `density` 只作用于窗口，CLI 忽略。
 
-JDK：`config.javaHome` 直接指向 JDK 目录，校验 `bin\java.exe` 并规范化；`jdkRoot` 扫描生成设置页下拉的实时 JDK 列表（版本从各 JDK 的 `release` 文件读取，不启动 java）。不再使用环境变量名间接解析。
+JDK：T0 浅扫 `jdkRoots`（及可选常见安装位置 / `JAVA_HOME*` / JavaSoft），版本读各 JDK 的 `release` 文件，必须含 `javac.exe`。设置里的 `javaHome` 会并入清单作为发现源，但 T2 仍自动匹配（优先更高 LTS），不会默认用它编译。匹配失败不启动。仅 `run --java-home` 单次钉死路径，仍须落在区间内。窗口入队不传 `--java-home`。
 
 `AppSnapshot` 是窗口传输包，在 `snapshot.rs` 从 L0/L1 读模型拼出。`QueueConfig` 是本机磁盘 JSON；`config.set` 原样写入同一 schema，不为 7 个字段再复制一份同义结构。首屏 `emptySnapshot()` 字段默认值必须与 `QueueConfig::default()` 一致。
 
@@ -185,6 +192,8 @@ src/                     gradle-queue domain + CLI（零 Tauri）
   cli.rs / console.rs
   lock.rs / queue.rs     L0
   config.rs / i18n.rs    L1
+  jdk_inventory.rs       T0
+  toolchain.rs           T1 + T2
   hook.rs                L2 安装文件，默认不调用
   run.rs / stop.rs / tasks.rs
 app/gradle-queue-app/    唯一引用 Tauri：main 双入口、薄 commands、拼快照、拉起 run worker
