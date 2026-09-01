@@ -5,10 +5,14 @@ export type Density = "comfortable" | "compact";
 
 export interface QueueConfig {
   maxParallel: number;
-  /** 直接指向 JDK 目录（含 bin\java.exe），不再经环境变量名间接解析。 */
+  /** 本机 JAVA_HOME。只保存，不作为编译默认。 */
   javaHome: string;
-  /** JDK 扫描根目录：设置页下拉从这里实时列出可用 JDK。 */
+  /** 兼容旧配置，与 jdkRoots[0] 同步。 */
   jdkRoot: string;
+  /** JDK 扫描根（自身 + 一层子目录）。 */
+  jdkRoots: string[];
+  /** 是否并入常见安装位置 / JAVA_HOME* / JavaSoft。 */
+  scanWellKnownJdks: boolean;
   waitMinutes: number;
   defaultMode: QueueMode;
   locale: Locale;
@@ -19,6 +23,8 @@ export interface QueueConfig {
 export interface JdkInfo {
   path: string;
   version: string;
+  major: number;
+  source: string;
 }
 
 export interface SlotView {
@@ -56,8 +62,9 @@ export interface AppSnapshot {
   jobs: QueueItem[];
   hookInstalled: boolean;
   hookPath: string;
+  /** 设置里的 JAVA_HOME（合法 JDK 时才有值）。编译仍自动匹配。 */
   javaHome: string | null;
-  /** jdkRoot 下扫描到的全部 JDK（设置页下拉实时列表）。 */
+  /** 本机扫描到的全部 JDK。 */
   jdks: JdkInfo[];
   slotRoot: string;
   identity: Identity;
@@ -100,8 +107,10 @@ export interface QueueSession {
 
 export const emptyConfig = (): QueueConfig => ({
   maxParallel: 2,
-  javaHome: "D:\\Dev\\Env\\Java\\jdk-21",
+  javaHome: "",
   jdkRoot: "D:\\Dev\\Env\\Java",
+  jdkRoots: ["D:\\Dev\\Env\\Java"],
+  scanWellKnownJdks: true,
   waitMinutes: 25,
   defaultMode: "Serial",
   locale: "zh",

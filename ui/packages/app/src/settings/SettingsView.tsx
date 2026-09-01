@@ -3,7 +3,7 @@
  * 钩子默认不安装；打开本页不会写入 init 文件。
  */
 
-import { Component, createEffect, createSignal } from "solid-js";
+import { Component, For, Show, createEffect, createSignal } from "solid-js";
 
 import {
   APP_ICON_SRC,
@@ -24,6 +24,7 @@ import {
   YoPanel,
   YoSegmentedButton,
   YoSelect,
+  YoSwitch,
   YoTextField,
   YoToaster,
   createToaster,
@@ -75,11 +76,17 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
     setWaitDraft(String(cfg().waitMinutes));
   });
 
-  const jdkOptions = () => {
-    const opts = snap().jdks.map((j) => ({
-      value: j.path,
-      label: j.version ? `${j.version}  ${j.path}` : j.path,
-    }));
+  const UNSET = "__unset__";
+  const javaHomeValue = () => cfg().javaHome || UNSET;
+
+  const javaHomeOptions = () => {
+    const opts = [
+      { value: UNSET, label: t(locale(), "jdk_unset") },
+      ...snap().jdks.map((j) => ({
+        value: j.path,
+        label: j.version ? `${j.version}  ${j.path}` : j.path,
+      })),
+    ];
     const cur = cfg().javaHome;
     if (cur && !opts.some((o) => o.value === cur)) {
       opts.push({ value: cur, label: cur });
@@ -87,9 +94,22 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
     return opts;
   };
 
-  const browseJdk = async () => {
+  const browseJavaHome = async () => {
     const dir = await props.session.pickDirectory(t(locale(), "jdk_browse"));
     if (dir) void persist({ javaHome: dir }, "config_saved");
+  };
+
+  const addScanRoot = async () => {
+    const dir = await props.session.pickDirectory(t(locale(), "jdk_add_root"));
+    if (!dir) return;
+    const roots = cfg().jdkRoots ?? [];
+    if (roots.some((r) => r.toLowerCase() === dir.toLowerCase())) return;
+    void persist({ jdkRoots: [...roots, dir] }, "config_saved");
+  };
+
+  const removeScanRoot = (root: string) => {
+    const next = (cfg().jdkRoots ?? []).filter((r) => r !== root);
+    void persist({ jdkRoots: next.length ? next : [cfg().jdkRoot] }, "config_saved");
   };
 
   /** 只提交改动的字段，避免用过期快照覆盖并发的 CLI 配置修改。 */
@@ -201,37 +221,97 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
             </div>
           </div>
           <div class="yohu-settings__item">
-            <ItemHead label={t(locale(), "jdk")} effect={t(locale(), "effect_now")} />
-            <div class="yohu-settings__item-control">
-              <YoSelect
-                ariaLabel={t(locale(), "jdk")}
-                value={cfg().javaHome}
-                options={jdkOptions()}
-                onChange={(value) => void persist({ javaHome: value }, "config_saved")}
-              />
-              <YoButton variant="secondary" onClick={() => void browseJdk()}>
-                {t(locale(), "jdk_browse")}
-              </YoButton>
-              <YoButton variant="ghost" onClick={() => void props.session.refresh()}>
-                {t(locale(), "jdk_rescan")}
-              </YoButton>
-            </div>
-            <div class="yohu-settings__item-hint">
-              {snap().javaHome
-                ? `${t(locale(), "jdk")}  ${snap().javaHome}`
-                : `${t(locale(), "jdk_missing")}  ${cfg().javaHome}`}
-            </div>
-            <div class="yohu-settings__item-hint">
-              {t(locale(), "jdk_scan_root")}  {cfg().jdkRoot}
-            </div>
-          </div>
-          <div class="yohu-settings__item">
             <ItemHead label={t(locale(), "slots_folder")} effect={t(locale(), "effect_now")} />
             <PathOpenField
               path={snap().slotRoot}
               openLabel={t(locale(), "open")}
               onOpen={() => void props.session.openPath(snap().slotRoot)}
             />
+          </div>
+        </YoPanel>
+
+        <YoPanel title={t(locale(), "settings_jdk")}>
+          <div class="yohu-settings__item">
+            <ItemHead label={t(locale(), "jdk")} effect={t(locale(), "effect_now")} />
+            <div class="yohu-settings__item-control">
+              <YoSelect
+                value={javaHomeValue()}
+                options={javaHomeOptions()}
+                onChange={(value) =>
+                  void persist({ javaHome: value === UNSET ? "" : value }, "config_saved")
+                }
+              />
+              <YoButton variant="secondary" onClick={() => void browseJavaHome()}>
+                {t(locale(), "jdk_browse")}
+              </YoButton>
+            </div>
+            <div class="yohu-settings__item-hint">
+              {cfg().javaHome
+                ? snap().javaHome
+                  ? snap().javaHome
+                  : `${t(locale(), "jdk_missing")}  ${cfg().javaHome}`
+                : t(locale(), "jdk_unset")}
+            </div>
+            <div class="yohu-settings__item-hint">{t(locale(), "jdk_hint")}</div>
+          </div>
+          <div class="yohu-settings__item">
+            <ItemHead label={t(locale(), "jdk_well_known")} effect={t(locale(), "effect_now")} />
+            <div class="yohu-settings__item-control">
+              <YoSwitch
+                ariaLabel={t(locale(), "jdk_well_known")}
+                checked={cfg().scanWellKnownJdks !== false}
+                onChange={(checked) => void persist({ scanWellKnownJdks: checked }, "config_saved")}
+              />
+            </div>
+            <div class="yohu-settings__item-hint">{t(locale(), "jdk_well_known_hint")}</div>
+          </div>
+          <div class="yohu-settings__item">
+            <ItemHead label={t(locale(), "jdk_scan_root")} effect={t(locale(), "effect_now")} />
+            <div class="yohu-settings__item-control">
+              <YoButton variant="secondary" onClick={() => void addScanRoot()}>
+                {t(locale(), "jdk_add_root")}
+              </YoButton>
+              <YoButton variant="ghost" onClick={() => void props.session.refresh()}>
+                {t(locale(), "jdk_rescan")}
+              </YoButton>
+            </div>
+            <div class="yohu-settings__roots">
+              <For each={cfg().jdkRoots ?? [cfg().jdkRoot]}>
+                {(root) => {
+                  const parts = splitPathEnds(root);
+                  return (
+                    <div class="yohu-settings__root-row">
+                      <div class="yohu-settings__path" title={root}>
+                        <span class="yohu-settings__path-head">{parts.head}</span>
+                        <span class="yohu-settings__path-tail">{parts.tail}</span>
+                      </div>
+                      <YoButton variant="ghost" onClick={() => removeScanRoot(root)}>
+                        {t(locale(), "jdk_remove_root")}
+                      </YoButton>
+                    </div>
+                  );
+                }}
+              </For>
+            </div>
+          </div>
+          <div class="yohu-settings__item">
+            <ItemHead label={t(locale(), "jdk_inventory")} effect={t(locale(), "effect_now")} />
+            <Show
+              when={snap().jdks.length > 0}
+              fallback={<div class="yohu-settings__item-hint">{t(locale(), "jdk_inventory_empty")}</div>}
+            >
+              <div class="yohu-settings__inventory">
+                <For each={snap().jdks}>
+                  {(jdk) => (
+                    <div class="yohu-settings__inventory-row" title={jdk.path}>
+                      <span class="yohu-settings__inventory-ver">{jdk.version || jdk.major}</span>
+                      <span class="yohu-settings__inventory-path">{jdk.path}</span>
+                      <span class="yohu-settings__inventory-src">{jdk.source}</span>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
           </div>
         </YoPanel>
 

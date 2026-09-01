@@ -1,8 +1,8 @@
 //! 窗口快照：把 L0/L1 读模型拼成 IPC 传输结构。commands 只转发本模块。
 
 use gradle_queue::{
-    hook_installed, hook_path, resolve_java_home, scan_jdks, snapshot, snapshot_queue, slot_root,
-    DISPLAY_NAME, JdkInfo, QueueConfig, QueueItem, SlotView,
+    collect_inventory, hook_installed, hook_path, inspect_jdk, merge_configured_home, slot_root,
+    snapshot, snapshot_queue, JdkInfo, QueueConfig, QueueItem, SlotView, DISPLAY_NAME,
 };
 use serde::Serialize;
 
@@ -21,8 +21,9 @@ pub struct AppSnapshot {
     pub jobs: Vec<QueueItem>,
     pub hook_installed: bool,
     pub hook_path: String,
+    /// 设置里的 JAVA_HOME（合法 JDK 时才有值）。编译仍自动匹配。
     pub java_home: Option<String>,
-    /// jdk_root 下扫描到的全部 JDK（设置页下拉实时列表）。
+    /// 本机扫描到的全部 JDK（设置页清单）。
     pub jdks: Vec<JdkInfo>,
     pub slot_root: String,
     pub identity: Identity,
@@ -39,8 +40,13 @@ pub fn load() -> Result<AppSnapshot, String> {
     let config = QueueConfig::load().map_err(|err| err.to_string())?;
     let slots = snapshot(config.max_parallel.max(1)).map_err(|err| err.to_string())?;
     let jobs = snapshot_queue().map_err(|err| err.to_string())?;
-    let java_home = resolve_java_home(&config.java_home).ok();
-    let jdks = scan_jdks(&config.jdk_root);
+    let mut jdks = collect_inventory(&config.jdk_roots, config.scan_well_known_jdks);
+    merge_configured_home(&mut jdks, &config.java_home);
+    let java_home = if config.java_home.trim().is_empty() {
+        None
+    } else {
+        inspect_jdk(std::path::Path::new(&config.java_home), "config:JAVA_HOME").map(|jdk| jdk.path)
+    };
     Ok(AppSnapshot {
         config,
         slots,
