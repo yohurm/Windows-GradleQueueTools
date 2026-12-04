@@ -106,10 +106,10 @@ pub fn list_gradle_tasks(project_dir: &Path, java_home: &str) -> anyhow::Result<
         find_gradlew(project_dir).ok_or_else(|| anyhow::anyhow!("gradlew.bat not found"))?;
     let repo = wrapper.parent().unwrap_or(project_dir);
     let mut names = android_heuristic_tasks(repo);
-    if let Ok(from_gradle) = query_gradle_tasks(&wrapper, repo, java_home) {
-        names.extend(from_gradle);
-    } else if names.is_empty() {
-        names.extend(query_gradle_tasks(&wrapper, repo, java_home)?);
+    match query_gradle_tasks(&wrapper, repo, java_home) {
+        Ok(from_gradle) => names.extend(from_gradle),
+        Err(err) if names.is_empty() => return Err(err),
+        Err(_) => {}
     }
     Ok(sort_tasks(names))
 }
@@ -121,11 +121,11 @@ fn query_gradle_tasks(wrapper: &Path, repo: &Path, java_home: &str) -> anyhow::R
         std::env::var("PATH").unwrap_or_default()
     );
     let output = Command::new(wrapper)
-        .args(["tasks", "--console=plain"])
+        .args(["-Dwindows.gradle.queue.skip=1", "tasks", "--console=plain"])
         .current_dir(repo)
         .env("JAVA_HOME", java_home)
         .env("PATH", path)
-        .env("WINDOWS_GRADLE_QUEUE_SKIP", "1")
+        .env_remove("WINDOWS_GRADLE_QUEUE_SKIP")
         .stdin(std::process::Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .output()?;
@@ -285,10 +285,8 @@ fn capture_block_ids(text: &str, header: &str) -> Vec<String> {
             continue;
         }
         if skip.contains(&token) {
-            if token == "debug" || token == "release" {
-                if !ids.contains(&token.to_string()) {
-                    ids.push(token.to_string());
-                }
+            if (token == "debug" || token == "release") && !ids.contains(&token.to_string()) {
+                ids.push(token.to_string());
             }
             continue;
         }

@@ -557,7 +557,7 @@ fn parse_max_agp(text: &str) -> Option<GradleVer> {
         while let Some(idx) = rest.find(needle) {
             let after = rest[idx + needle.len()..]
                 .trim_start()
-                .trim_start_matches(|c| c == '"' || c == '\'');
+                .trim_start_matches(['"', '\'']);
             if let Some(v) = parse_dotted_version(after) {
                 if needle.starts_with("agp") && v.major > 20 {
                     rest = &rest[idx + needle.len()..];
@@ -610,7 +610,7 @@ fn parse_source_java(text: &str) -> Option<u32> {
         while let Some(idx) = slice.find(needle) {
             let after = slice[idx + needle.len()..]
                 .trim_start()
-                .trim_start_matches(|c| c == '"' || c == '\'');
+                .trim_start_matches(['"', '\'']);
             let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
             if let Ok(n) = digits.parse::<u32>() {
                 if (8..=26).contains(&n) {

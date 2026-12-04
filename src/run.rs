@@ -33,13 +33,6 @@ fn strip_unc(path: PathBuf) -> PathBuf {
     PathBuf::from(s.trim_start_matches(r"\\?\"))
 }
 
-fn split_args(raw: &str) -> Vec<String> {
-    raw.split_whitespace()
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .collect()
-}
-
 pub fn invoke(
     mode: Option<QueueMode>,
     project_dir: Option<PathBuf>,
@@ -101,8 +94,7 @@ pub fn invoke(
     };
     let java_home = matched.jdk.path.clone();
 
-    let args_text = gradle_args.join(" ");
-    let ticket = queue::register(&repo_root, &args_text, mode)?;
+    let ticket = queue::register(&repo_root, &gradle_args, mode)?;
     let deadline = Instant::now() + Duration::from_secs(u64::from(config.wait_minutes) * 60);
     let mut logged = false;
     let mut live_args = gradle_args.clone();
@@ -116,11 +108,10 @@ pub fn invoke(
             }
             QueuePoll::Active {
                 may_acquire,
-                gradle_args: updated,
+                gradle_argv,
             } => {
-                let parsed = split_args(&updated);
-                if !parsed.is_empty() {
-                    live_args = parsed;
+                if !gradle_argv.is_empty() {
+                    live_args = gradle_argv;
                 }
                 if may_acquire {
                     if let Some(guard) = lock::try_acquire(
@@ -131,8 +122,7 @@ pub fn invoke(
                         locale,
                         &live_args.join(" "),
                     )? {
-                        queue::mark_running(ticket.id())?;
-                        let _ = queue::set_current_task(ticket.id(), &live_args.join(" "));
+                        queue::mark_running(ticket.id(), &live_args.join(" "))?;
                         i18n::log(
                             locale,
                             "acquired",
@@ -175,9 +165,6 @@ pub fn invoke(
         live_args.push("--no-daemon".into());
     }
 
-    std::env::set_var("WINDOWS_GRADLE_QUEUE_HELD", "1");
-    std::env::set_var("WINDOWS_GRADLE_QUEUE_MODE", mode.as_str());
-
     i18n::log(
         locale,
         "start_gradlew",
@@ -189,7 +176,7 @@ pub fn invoke(
         ),
     );
 
-    let status = spawn_gradlew(&wrapper, &repo_root, &java_home, &live_args)?;
+    let status = spawn_gradlew(&wrapper, &repo_root, &java_home, mode, &live_args)?;
     let code = status.code().unwrap_or(1);
     i18n::log(locale, "gradlew_exit", &format!("exit={code}"));
     Ok(code)
@@ -199,6 +186,7 @@ fn spawn_gradlew(
     wrapper: &Path,
     repo_root: &Path,
     java_home: &str,
+    mode: QueueMode,
     gradle_args: &[String],
 ) -> anyhow::Result<ExitStatus> {
     let path = format!(
@@ -206,12 +194,18 @@ fn spawn_gradlew(
         std::env::var("PATH").unwrap_or_default()
     );
     let mut command = Command::new(wrapper);
+    // 通过本次构建专属的 -D startParameter 传递 held/mode，
+    // 既能穿透已存活的 Gradle Daemon（System.getenv 看不到新环境变量），
+    // 又不会污染新启动 Daemon 的常驻进程环境。
     command
+        .arg("-Dwindows.gradle.queue.held=1")
+        .arg(format!("-Dwindows.gradle.queue.mode={}", mode.as_str()))
         .args(gradle_args)
         .current_dir(repo_root)
         .env("JAVA_HOME", java_home)
         .env("PATH", path)
-        .env("WINDOWS_GRADLE_QUEUE_HELD", "1");
+        .env_remove("WINDOWS_GRADLE_QUEUE_HELD")
+        .env_remove("WINDOWS_GRADLE_QUEUE_SKIP");
     spawn_and_wait(command)
 }
 
@@ -262,6 +256,7 @@ mod tests {
             &bat,
             &dir,
             r"C:\Windows",
+            QueueMode::Serial,
             &[":app:installDebug".into(), "--console=plain".into()],
         )
         .unwrap();
@@ -274,7 +269,9 @@ mod tests {
             "wrapper returned too fast: {elapsed:?}"
         );
         assert!(
-            body.contains(":app:installDebug") && body.contains("--console=plain"),
+            body.contains("-Dwindows.gradle.queue.held=1")
+                && body.contains(":app:installDebug")
+                && body.contains("--console=plain"),
             "wrapper lost args: {body:?}"
         );
     }
