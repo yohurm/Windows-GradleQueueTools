@@ -3,7 +3,7 @@
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 
-use gradle_queue::{t, QueueConfig};
+use gradle_queue::{split_quoted_args, t, QueueConfig};
 
 const CREATE_NEW_CONSOLE: u32 = 0x00000010;
 
@@ -25,10 +25,7 @@ pub fn spawn_run(project_dir: &str, task: &str, extra_args: &str) -> Result<(), 
         .arg(project_dir)
         .arg("--")
         .arg(task);
-    for token in extra_args
-        .split_whitespace()
-        .filter(|token| !token.is_empty())
-    {
+    for token in split_quoted_args(extra_args) {
         cmd.arg(token);
     }
     cmd.creation_flags(CREATE_NEW_CONSOLE);
