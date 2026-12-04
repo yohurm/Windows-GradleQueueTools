@@ -23,7 +23,7 @@ pub fn install(locale: Locale) -> anyhow::Result<std::path::PathBuf> {
     let home = paths::queue_home();
     let home_literal = groovy_file_literal(&home);
     let text = fs::read_to_string(&template)?.replace("__QUEUE_HOME__", &home_literal);
-    fs::write(&hook_path, text)?;
+    paths::atomic_write(&hook_path, text.as_bytes())?;
     i18n::log(locale, "hook_installed", &hook_path.display().to_string());
     Ok(hook_path)
 }
@@ -38,5 +38,19 @@ pub fn uninstall(locale: Locale) -> anyhow::Result<()> {
 }
 
 fn groovy_file_literal(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .replace('\'', "\\'")
+        .replace('$', "\\$")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groovy_file_literal_escapes_quotes_and_slashes() {
+        let p = Path::new(r"D:\Tools\O'Brien\$Home\Queue");
+        assert_eq!(groovy_file_literal(p), "D:/Tools/O\\'Brien/\\$Home/Queue");
+    }
 }

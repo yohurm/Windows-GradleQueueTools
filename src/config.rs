@@ -10,31 +10,21 @@ pub enum QueueMode {
     Parallel,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UiTheme {
+    #[default]
     System,
     Light,
     Dark,
 }
 
-impl Default for UiTheme {
-    fn default() -> Self {
-        UiTheme::System
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UiDensity {
+    #[default]
     Comfortable,
     Compact,
-}
-
-impl Default for UiDensity {
-    fn default() -> Self {
-        UiDensity::Comfortable
-    }
 }
 
 impl QueueMode {
@@ -144,22 +134,14 @@ impl QueueConfig {
         let path = paths::config_path();
         if !path.is_file() {
             let example = paths::config_example_path();
-            if example.is_file() {
-                if let Some(dir) = path.parent() {
-                    fs::create_dir_all(dir)?;
-                }
-                fs::copy(&example, &path)?;
+            let initial = if example.is_file() {
+                fs::read(&example)?
             } else {
-                if let Some(dir) = path.parent() {
-                    fs::create_dir_all(dir)?;
-                }
-                fs::write(
-                    &path,
-                    serde_json::to_string_pretty(&QueueConfig::default())?,
-                )?;
-            }
+                serde_json::to_vec_pretty(&QueueConfig::default())?
+            };
+            paths::atomic_write(&path, &initial)?;
         }
-        let raw = fs::read_to_string(&path)?;
+        let raw = paths::read_to_string_retry(&path)?;
         let mut cfg: QueueConfig = serde_json::from_str(&raw)?;
         cfg.normalize();
         Ok(cfg)
@@ -201,12 +183,10 @@ impl QueueConfig {
 
     pub fn save(&self) -> anyhow::Result<()> {
         let path = paths::config_path();
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
         let mut normalized = self.clone();
         normalized.normalize();
-        fs::write(path, serde_json::to_string_pretty(&normalized)?)?;
+        let json = serde_json::to_string_pretty(&normalized)?;
+        paths::atomic_write(&path, json.as_bytes())?;
         Ok(())
     }
 

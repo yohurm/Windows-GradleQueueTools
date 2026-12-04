@@ -1,6 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
 use winreg::RegKey;
+
+static TMP_NONCE: AtomicU64 = AtomicU64::new(1);
 
 pub fn queue_home() -> PathBuf {
     if let Ok(p) = std::env::var("WINDOWS_GRADLE_QUEUE_HOME") {
@@ -60,18 +64,63 @@ pub fn job_queue_lock_path() -> PathBuf {
     data_root().join("queue.lock")
 }
 
-pub fn gradle_user_home() -> PathBuf {
-    for scope in [
-        std::env::var("GRADLE_USER_HOME").ok(),
-        env_from_registry("GRADLE_USER_HOME"),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let trimmed = scope.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
+fn is_transient_win_io_error(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::PermissionDenied {
+        return true;
+    }
+    // ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33)
+    matches!(err.raw_os_error(), Some(5 | 32 | 33))
+}
+
+pub fn read_to_string_retry(path: &Path) -> std::io::Result<String> {
+    let mut last_err = None;
+    for attempt in 0..6 {
+        match std::fs::read_to_string(path) {
+            Ok(text) => return Ok(text),
+            Err(err) if is_transient_win_io_error(&err) && attempt < 5 => {
+                last_err = Some(err);
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Err(err) => return Err(err),
         }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("read retry exhausted")))
+}
+
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("tmp");
+    let pid = std::process::id();
+    let nonce = TMP_NONCE.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{name}.tmp.{pid}.{nonce}"));
+    std::fs::write(&tmp, bytes)?;
+
+    let mut last_err = None;
+    for attempt in 0..6 {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(err) if is_transient_win_io_error(&err) && attempt < 5 => {
+                last_err = Some(err);
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(err);
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp);
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("atomic_write rename failed")))
+}
+
+pub fn gradle_user_home() -> PathBuf {
+    if let Some(home) = env_from_registry("GRADLE_USER_HOME") {
+        return PathBuf::from(home);
     }
     PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into())).join(".gradle")
 }
