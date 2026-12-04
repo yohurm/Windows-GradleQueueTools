@@ -1,18 +1,78 @@
+import java.nio.channels.OverlappingFileLockException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import org.gradle.api.provider.Property
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
+
+if (gradle.parent != null) {
+    return
+}
+
 def queueHome = new File('__QUEUE_HOME__')
 def configFile = new File(queueHome, 'config/config.json')
 def exampleFile = new File(queueHome, 'config/config.example.json')
 if (!configFile.isFile() && !exampleFile.isFile()) {
     return
 }
-if ('1'.equals(System.getenv('WINDOWS_GRADLE_QUEUE_HELD'))) {
+
+// 优先读取本次构建专属的 startParameter（-D / -P），避免复用长驻 Gradle Daemon 时
+// System.getenv() 读到旧进程环境变量导致自锁或永久跳过队列。
+def startSysProps = gradle.startParameter?.systemPropertiesArgs ?: [:]
+def startProjProps = gradle.startParameter?.projectProperties ?: [:]
+def resolveParam = { String propKey, String envKey ->
+    def v = startSysProps[propKey]
+    if (v != null && !String.valueOf(v).trim().isEmpty()) {
+        return String.valueOf(v).trim()
+    }
+    v = startProjProps[propKey]
+    if (v != null && !String.valueOf(v).trim().isEmpty()) {
+        return String.valueOf(v).trim()
+    }
+    def envVal = System.getenv(envKey)
+    return (envVal != null && !envVal.trim().isEmpty()) ? envVal.trim() : null
+}
+
+if ('1'.equals(resolveParam('windows.gradle.queue.held', 'WINDOWS_GRADLE_QUEUE_HELD'))) {
     return
 }
-if ('1'.equals(System.getenv('WINDOWS_GRADLE_QUEUE_SKIP'))) {
+if ('1'.equals(resolveParam('windows.gradle.queue.skip', 'WINDOWS_GRADLE_QUEUE_SKIP'))) {
     return
 }
 
+// 进程级重入保护（AtomicBoolean CAS）：同一 JVM 内若有嵌套/重入调用直接返回且不会泄漏计数。
+def reentrantKey = 'windows.gradle.queue.active.lock'
+def props = System.getProperties()
+AtomicBoolean activeLock
+synchronized (props) {
+    def existing = props.get(reentrantKey)
+    if (existing instanceof AtomicBoolean) {
+        activeLock = (AtomicBoolean) existing
+    } else {
+        activeLock = new AtomicBoolean(false)
+        props.put(reentrantKey, activeLock)
+    }
+}
+if (!activeLock.compareAndSet(false, true)) {
+    return
+}
+
+def releaseActiveLock = {
+    activeLock.set(false)
+}
+
+def slurper = new groovy.json.JsonSlurper()
 def jsonFile = configFile.isFile() ? configFile : exampleFile
-def json = new groovy.json.JsonSlurper().parse(jsonFile)
+def json
+try {
+    json = slurper.parse(jsonFile)
+} catch (Throwable err) {
+    releaseActiveLock()
+    throw err
+}
+
 int maxParallel = (json.maxParallel ?: 2) as int
 if (maxParallel < 1) {
     maxParallel = 1
@@ -23,7 +83,7 @@ if (waitMinutes < 1) {
 }
 String defaultMode = (json.defaultMode ?: 'Serial').toString()
 String locale = (json.locale ?: 'zh').toString()
-String mode = System.getenv('WINDOWS_GRADLE_QUEUE_MODE')
+String mode = resolveParam('windows.gradle.queue.mode', 'WINDOWS_GRADLE_QUEUE_MODE')
 if (mode == null || mode.trim().isEmpty()) {
     mode = defaultMode
 }
@@ -39,15 +99,58 @@ def msgTimeout = zh ? 'Windows Gradle 队列等待槽位超时。' : 'Windows Gr
 
 def localAppData = System.getenv('LOCALAPPDATA')
 if (localAppData == null || localAppData.trim().isEmpty()) {
+    releaseActiveLock()
     return
 }
-def slotRoot = new File(localAppData, 'WindowsGradleQueueTools/slots')
-slotRoot.mkdirs()
 def queueRoot = new File(localAppData, 'WindowsGradleQueueTools')
 queueRoot.mkdirs()
+def slotRoot = new File(queueRoot, 'slots')
+slotRoot.mkdirs()
 def queueJson = new File(queueRoot, 'queue.json')
 def queueLockFile = new File(queueRoot, 'queue.lock')
-def slurper = new groovy.json.JsonSlurper()
+
+def pidText = java.lang.management.ManagementFactory.getRuntimeMXBean().name.split('@')[0]
+// Gradle Daemon 中 System.getProperty('user.dir') 往往停留在 daemon 启动目录，优先取当前构建目录。
+def projectDirPath = gradle.startParameter?.currentDir?.absolutePath
+    ?: gradle.startParameter?.projectDir?.absolutePath
+    ?: System.getProperty('user.dir')
+def startedUtc = new Date().format("yyyy-MM-dd'T'HH:mm:ss'Z'", TimeZone.getTimeZone('UTC'))
+def projectJson = groovy.json.JsonOutput.toJson(projectDirPath)
+def tmpCounter = new AtomicLong(1L)
+
+def writeAtomicText = { File target, String content ->
+    File parent = target.parentFile
+    if (parent != null && !parent.exists()) {
+        parent.mkdirs()
+    }
+    File tmp = new File(parent, ".${target.name}.tmp.${pidText}.${Thread.currentThread().id}.${tmpCounter.getAndIncrement()}")
+    try {
+        tmp.setText(content, 'UTF-8')
+        Throwable lastErr = null
+        for (int attempt = 0; attempt < 6; attempt++) {
+            try {
+                try {
+                    Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (UnsupportedOperationException | java.nio.file.AtomicMoveNotSupportedException ignored) {
+                    Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+                return
+            } catch (Throwable err) {
+                lastErr = err
+                if (attempt < 5) {
+                    try { Thread.sleep(15L) } catch (InterruptedException ignored) {}
+                }
+            }
+        }
+        if (lastErr != null) {
+            throw lastErr
+        }
+    } finally {
+        if (tmp.exists()) {
+            try { tmp.delete() } catch (ignored) {}
+        }
+    }
+}
 
 def isPidAlive = { pid ->
     try {
@@ -58,7 +161,7 @@ def isPidAlive = { pid ->
         def opt = java.lang.ProcessHandle.of(n)
         return opt.isPresent() && opt.get().isAlive()
     } catch (Throwable ignored) {
-        return true
+        return false
     }
 }
 
@@ -70,28 +173,30 @@ def withQueue = { Closure body ->
     def fl = raf.getChannel().lock(0L, Long.MAX_VALUE, false)
     try {
         def data = [items: []]
-        if (queueJson.isFile()) {
+        boolean parseOk = true
+        if (queueJson.isFile() && queueJson.length() > 0L) {
             try {
                 def parsed = slurper.parse(queueJson)
                 if (parsed?.items != null) {
                     data.items = new ArrayList(parsed.items)
                 }
-            } catch (ignored) {}
+            } catch (Throwable ignored) {
+                parseOk = false
+            }
         }
-        data.items.removeAll { item -> !isPidAlive(item.pid) }
+        if (parseOk) {
+            data.items.removeAll { item -> !isPidAlive(item.pid) }
+        }
         def result = body(data)
-        queueJson.setText(groovy.json.JsonOutput.toJson(data), 'UTF-8')
+        if (parseOk) {
+            writeAtomicText(queueJson, groovy.json.JsonOutput.toJson(data))
+        }
         return result
     } finally {
         try { fl.release() } catch (ignored) {}
         try { raf.close() } catch (ignored) {}
     }
 }
-
-def pidText = java.lang.management.ManagementFactory.getRuntimeMXBean().name.split('@')[0]
-def userDir = System.getProperty('user.dir')
-def startedUtc = new Date().format("yyyy-MM-dd'T'HH:mm:ss'Z'", TimeZone.getTimeZone('UTC'))
-def projectJson = groovy.json.JsonOutput.toJson(userDir)
 
 def rafs = []
 def locks = []
@@ -109,6 +214,23 @@ def releaseAll = { listLocks, listRafs, listMetas ->
     }
 }
 
+def tryLockSlot = { RandomAccessFile raf ->
+    for (int attempt = 0; attempt < 2; attempt++) {
+        try {
+            def fl = raf.getChannel().tryLock(0L, Long.MAX_VALUE, false)
+            if (fl != null) {
+                return fl
+            }
+        } catch (OverlappingFileLockException ignored) {
+            return null
+        }
+        if (attempt == 0) {
+            try { Thread.sleep(25L) } catch (InterruptedException ignored) {}
+        }
+    }
+    return null
+}
+
 def tryAcquire = {
     def gotRafs = []
     def gotLocks = []
@@ -121,16 +243,16 @@ def tryAcquire = {
                     lockFile.createNewFile()
                 }
                 def raf = new RandomAccessFile(lockFile, 'rw')
-                def fl = raf.getChannel().tryLock(0L, Long.MAX_VALUE, false)
+                def fl = tryLockSlot(raf)
                 if (fl == null) {
-                    raf.close()
+                    try { raf.close() } catch (ignored) {}
                     releaseAll(gotLocks, gotRafs, gotMetas)
                     return false
                 }
                 gotRafs << raf
                 gotLocks << fl
                 def meta = new File(slotRoot, "slot-${i}.json")
-                meta.setText("{\"pid\":${pidText},\"startedUtc\":\"${startedUtc}\",\"projectDir\":${projectJson},\"mode\":\"${mode}\",\"currentTask\":\"\"}", 'UTF-8')
+                writeAtomicText(meta, "{\"pid\":${pidText},\"startedUtc\":\"${startedUtc}\",\"projectDir\":${projectJson},\"mode\":\"${mode}\",\"currentTask\":\"\"}")
                 gotMetas << meta
             }
         } else {
@@ -141,15 +263,15 @@ def tryAcquire = {
                     lockFile.createNewFile()
                 }
                 def raf = new RandomAccessFile(lockFile, 'rw')
-                def fl = raf.getChannel().tryLock(0L, Long.MAX_VALUE, false)
+                def fl = tryLockSlot(raf)
                 if (fl == null) {
-                    raf.close()
+                    try { raf.close() } catch (ignored) {}
                     continue
                 }
                 gotRafs << raf
                 gotLocks << fl
                 def meta = new File(slotRoot, "slot-${i}.json")
-                meta.setText("{\"pid\":${pidText},\"startedUtc\":\"${startedUtc}\",\"projectDir\":${projectJson},\"mode\":\"${mode}\",\"currentTask\":\"\"}", 'UTF-8')
+                writeAtomicText(meta, "{\"pid\":${pidText},\"startedUtc\":\"${startedUtc}\",\"projectDir\":${projectJson},\"mode\":\"${mode}\",\"currentTask\":\"\"}")
                 gotMetas << meta
                 got = true
                 break
@@ -170,95 +292,206 @@ def tryAcquire = {
 
 def gradleArgsText = (gradle.startParameter.taskNames ?: []).join(' ')
 def queueId = "${pidText}-${System.currentTimeMillis()}"
-withQueue { data ->
-    data.items.removeAll { String.valueOf(it.pid) == pidText }
-    data.items.add([
-        id              : queueId,
-        pid             : pidText as int,
-        projectDir      : userDir,
-        gradleArgs      : gradleArgsText,
-        mode            : mode,
-        state           : 'waiting',
-        currentTask     : '',
-        createdUtc      : startedUtc,
-        cancelRequested : false
-    ])
+try {
+    withQueue { data ->
+        data.items.removeAll { String.valueOf(it.pid) == pidText }
+        data.items.add([
+            id              : queueId,
+            pid             : pidText as int,
+            projectDir      : projectDirPath,
+            gradleArgs      : gradleArgsText,
+            mode            : mode,
+            state           : 'waiting',
+            currentTask     : '',
+            createdUtc      : startedUtc,
+            cancelRequested : false
+        ])
+    }
+} catch (Throwable err) {
+    releaseActiveLock()
+    throw err
+}
+
+def released = new AtomicBoolean(false)
+Thread shutdownHook = null
+def releaseOnce = { boolean logRelease ->
+    if (!released.compareAndSet(false, true)) {
+        return
+    }
+    try {
+        releaseAll(locks, rafs, metas)
+    } finally {
+        try {
+            withQueue { data ->
+                data.items.removeAll { it.id == queueId || String.valueOf(it.pid) == pidText }
+            }
+        } catch (ignored) {}
+        if (shutdownHook != null) {
+            try { Runtime.getRuntime().removeShutdownHook(shutdownHook) } catch (ignored) {}
+            shutdownHook = null
+        }
+        releaseActiveLock()
+        if (logRelease) {
+            println msgReleased
+        }
+    }
 }
 
 boolean loggedWait = false
 long deadline = System.currentTimeMillis() + waitMinutes * 60L * 1000L
 boolean acquired = false
-while (System.currentTimeMillis() < deadline) {
-    def cancelled = withQueue { data ->
-        def mine = data.items.find { String.valueOf(it.pid) == pidText }
-        return mine != null && mine.cancelRequested
-    }
-    if (cancelled) {
-        withQueue { data ->
-            data.items.removeAll { String.valueOf(it.pid) == pidText }
-        }
-        throw new org.gradle.api.GradleException(zh ? '已从编译队列移除。' : 'Removed from the Gradle queue.')
-    }
-    boolean mayAcquire = true
-    if ('Serial'.equals(mode)) {
-        mayAcquire = withQueue { data ->
+try {
+    while (System.currentTimeMillis() < deadline) {
+        def pollState = withQueue { data ->
+            def mine = data.items.find { it.id == queueId }
+            if (mine == null || mine.cancelRequested) {
+                return 'cancelled'
+            }
             def waiting = data.items.findAll { 'waiting'.equals(it.state) && !it.cancelRequested }
-            return !waiting.isEmpty() && String.valueOf(waiting[0].pid) == pidText
-        }
-    }
-    if (mayAcquire && tryAcquire()) {
-        withQueue { data ->
-            data.items.each { item ->
-                if (String.valueOf(item.pid) == pidText) {
-                    item.state = 'running'
+            if ('Serial'.equals(mode)) {
+                return (!waiting.isEmpty() && waiting[0].id == queueId) ? 'acquire' : 'wait'
+            }
+            for (def item : waiting) {
+                if (item.id == queueId) {
+                    return 'acquire'
+                }
+                if ('Serial'.equalsIgnoreCase(String.valueOf(item.mode))) {
+                    return 'wait'
                 }
             }
+            return 'wait'
         }
-        acquired = true
-        println msgAcquired
-        break
+        if ('cancelled'.equals(pollState)) {
+            releaseOnce(false)
+            throw new org.gradle.api.GradleException(zh ? '已从编译队列移除。' : 'Removed from the Gradle queue.')
+        }
+        if ('acquire'.equals(pollState) && tryAcquire()) {
+            withQueue { data ->
+                data.items.each { item ->
+                    if (item.id == queueId) {
+                        item.state = 'running'
+                    }
+                }
+            }
+            acquired = true
+            println msgAcquired
+            break
+        }
+        if (!loggedWait) {
+            println "${msgWaiting} mode=${mode} maxParallel=${maxParallel} timeout=${waitMinutes}m"
+            loggedWait = true
+        }
+        Thread.sleep(1000)
     }
-    if (!loggedWait) {
-        println "${msgWaiting} mode=${mode} maxParallel=${maxParallel} timeout=${waitMinutes}m"
-        loggedWait = true
-    }
-    Thread.sleep(1000)
+} catch (Throwable err) {
+    releaseOnce(false)
+    throw err
 }
 
 if (!acquired) {
+    releaseOnce(false)
     throw new org.gradle.api.GradleException(msgTimeout)
 }
 
-def writeSlotMeta = { String taskName ->
-    def taskJson = groovy.json.JsonOutput.toJson(taskName ?: '')
-    metas.each { meta ->
-        try {
-            meta.setText("{\"pid\":${pidText},\"startedUtc\":\"${startedUtc}\",\"projectDir\":${projectJson},\"mode\":\"${mode}\",\"currentTask\":${taskJson}}", 'UTF-8')
-        } catch (ignored) {}
-    }
-    withQueue { data ->
-        data.items.each { item ->
-            if (String.valueOf(item.pid) == pidText) {
-                item.currentTask = taskName ?: ''
+interface WindowsGradleQueueReleaseParams extends BuildServiceParameters {
+    Property<String> getHookId()
+}
+
+abstract class WindowsGradleQueueReleaseService implements BuildService<WindowsGradleQueueReleaseParams>, AutoCloseable {
+    static final java.util.concurrent.ConcurrentHashMap<String, Closure> HOOKS = new java.util.concurrent.ConcurrentHashMap<>()
+    @Override
+    void close() {
+        def key = parameters.hookId.getOrNull()
+        if (key != null) {
+            def hook = HOOKS.remove(key)
+            if (hook != null) {
+                try { hook.call() } catch (ignored) {}
             }
         }
     }
 }
 
-if ('Parallel'.equals(mode)) {
-    println(zh
-        ? '[GradleQueue] 并行已占 1 个槽。未加 --no-daemon 时，同一 Gradle daemon 仍会串行。'
-        : '[GradleQueue] Parallel took 1 slot. Without --no-daemon the same Gradle daemon still runs serial.')
-}
+// 任何已获槽位后的注册异常都必须立即释放槽位与进程重入锁，杜绝 Daemon 永久占槽死锁。
+try {
+    shutdownHook = new Thread({ releaseOnce(false) }, "gradle-queue-release-${queueId}")
+    try { Runtime.getRuntime().addShutdownHook(shutdownHook) } catch (ignored) { shutdownHook = null }
 
-gradle.taskGraph.beforeTask { task ->
-    writeSlotMeta(String.valueOf(task.path))
-}
-
-gradle.buildFinished {
-    releaseAll(locks, rafs, metas)
-    withQueue { data ->
-        data.items.removeAll { String.valueOf(it.pid) == pidText }
+    boolean registeredBuildService = false
+    try {
+        if (gradle.metaClass.respondsTo(gradle, 'getSharedServices')) {
+            def hookId = queueId
+            WindowsGradleQueueReleaseService.HOOKS.put(hookId, { releaseOnce(true) })
+            def provider = gradle.sharedServices.registerIfAbsent("windowsGradleQueueRelease_${hookId}", WindowsGradleQueueReleaseService) { spec ->
+                spec.parameters.hookId.set(hookId)
+            }
+            provider.get()
+            registeredBuildService = true
+        }
+    } catch (Throwable ignored) {
+        WindowsGradleQueueReleaseService.HOOKS.remove(queueId)
+        registeredBuildService = false
     }
-    println msgReleased
+
+    if (!registeredBuildService) {
+        gradle.buildFinished {
+            releaseOnce(true)
+        }
+    }
+
+    if ('Parallel'.equals(mode)) {
+        println(zh
+            ? '[GradleQueue] 并行已占 1 个槽。未加 --no-daemon 时，同一 Gradle daemon 仍会串行。'
+            : '[GradleQueue] Parallel took 1 slot. Without --no-daemon the same Gradle daemon still runs serial.')
+    }
+
+    // Configuration Cache 启用时跳过 beforeTask，避免触发 Gradle 8/9 配置缓存不兼容报错。
+    boolean configCacheRequested = false
+    try {
+        if (gradle.startParameter.metaClass.respondsTo(gradle.startParameter, 'isConfigurationCacheRequested')) {
+            configCacheRequested = Boolean.TRUE.equals(gradle.startParameter.isConfigurationCacheRequested())
+        }
+    } catch (Throwable ignored) {}
+
+    if (!configCacheRequested) {
+        final Object metaSync = new Object()
+        long lastMetaSyncMs = 0L
+        long lastQueueSyncMs = 0L
+
+        def writeSlotMeta = { String taskName ->
+            long now = System.currentTimeMillis()
+            synchronized (metaSync) {
+                if (now - lastMetaSyncMs < 400L) {
+                    return
+                }
+                lastMetaSyncMs = now
+                def taskJson = groovy.json.JsonOutput.toJson(taskName ?: '')
+                metas.each { meta ->
+                    try {
+                        writeAtomicText(meta, "{\"pid\":${pidText},\"startedUtc\":\"${startedUtc}\",\"projectDir\":${projectJson},\"mode\":\"${mode}\",\"currentTask\":${taskJson}}")
+                    } catch (ignored) {}
+                }
+                if (now - lastQueueSyncMs >= 800L) {
+                    lastQueueSyncMs = now
+                    try {
+                        withQueue { data ->
+                            data.items.each { item ->
+                                if (item.id == queueId) {
+                                    item.currentTask = taskName ?: ''
+                                }
+                            }
+                        }
+                    } catch (ignored) {}
+                }
+            }
+        }
+
+        try {
+            gradle.taskGraph.beforeTask { task ->
+                writeSlotMeta(String.valueOf(task.path))
+            }
+        } catch (Throwable ignored) {}
+    }
+} catch (Throwable err) {
+    releaseOnce(false)
+    throw err
 }
