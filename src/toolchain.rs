@@ -364,60 +364,6 @@ pub fn log_match(locale: Locale, ok: &MatchOk) {
     );
 }
 
-pub fn log_match_error(locale: Locale, err: &MatchError) {
-    match err {
-        MatchError::GradleUnreadable { detail } => {
-            i18n::log(locale, "error_gradle_version", detail);
-        }
-        MatchError::ProjectConflict { need, detail } => {
-            i18n::log(
-                locale,
-                "error_project_conflict",
-                &format!("{need}; {detail}"),
-            );
-        }
-        MatchError::NoJdks { roots } => {
-            i18n::log(locale, "error_jdk_none", "");
-            if !roots.is_empty() {
-                i18n::log(locale, "jdk_scan_roots", &roots.join("; "));
-            }
-            i18n::log(locale, "jdk_scan_hint", "");
-        }
-        MatchError::NoCompatible { need, found } => {
-            i18n::log(
-                locale,
-                "error_jdk_incompatible",
-                &format!("Gradle {} needs {}", need.gradle_label, need.range_label()),
-            );
-            i18n::log(locale, "jdk_found", &format_found(found));
-            i18n::log(
-                locale,
-                "jdk_need_major",
-                &format!("{}–{}", need.java_min, need.java_max),
-            );
-            i18n::log(locale, "jdk_scan_hint", "");
-        }
-        MatchError::PinInvalid { path, reason } => {
-            i18n::log(
-                locale,
-                "error_jdk_pin_invalid",
-                &format!("{path} ({reason})"),
-            );
-        }
-        MatchError::PinOutOfRange { path, major, need } => {
-            i18n::log(
-                locale,
-                "error_jdk_pin_range",
-                &format!(
-                    "{path} is Java {major}; Gradle {} needs {}",
-                    need.gradle_label,
-                    need.range_label()
-                ),
-            );
-        }
-    }
-}
-
 pub fn format_match_error(locale: Locale, err: &MatchError) -> String {
     match err {
         MatchError::GradleUnreadable { detail } => {

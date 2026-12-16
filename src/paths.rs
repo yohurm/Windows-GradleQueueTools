@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -38,16 +39,6 @@ pub fn config_example_path() -> PathBuf {
     queue_home().join("config").join("config.example.json")
 }
 
-pub fn hook_template_path() -> PathBuf {
-    queue_home()
-        .join("init.d")
-        .join("windows-gradle-queue.gradle.template")
-}
-
-pub fn slot_root() -> PathBuf {
-    data_root().join("slots")
-}
-
 pub fn data_root() -> PathBuf {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| {
         let profile = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
@@ -56,19 +47,107 @@ pub fn data_root() -> PathBuf {
     PathBuf::from(local).join("WindowsGradleQueueTools")
 }
 
-pub fn job_queue_path() -> PathBuf {
-    data_root().join("queue.json")
+pub fn broker_lock_path() -> PathBuf {
+    data_root().join("broker.lock")
 }
 
-pub fn job_queue_lock_path() -> PathBuf {
-    data_root().join("queue.lock")
+pub fn broker_meta_path() -> PathBuf {
+    data_root().join("broker.json")
+}
+
+pub fn lanes_root() -> PathBuf {
+    data_root().join("lanes")
+}
+
+pub fn lane_daemon_dir(lane_id: u32) -> PathBuf {
+    lanes_root().join(format!("lane-{lane_id}")).join("daemon")
+}
+
+pub fn lane_gradle_home_dir(lane_id: u32) -> PathBuf {
+    lanes_root()
+        .join(format!("lane-{lane_id}"))
+        .join("gradle-home")
+}
+
+pub fn projects_lock_root() -> PathBuf {
+    data_root().join("projects")
+}
+
+pub fn project_lock_path(project_key: &str) -> PathBuf {
+    let digest = sha256_short(project_key);
+    projects_lock_root().join(format!("{digest}.lock"))
+}
+
+pub fn jobs_root() -> PathBuf {
+    data_root().join("jobs")
+}
+
+pub fn job_log_path(job_id: &str) -> PathBuf {
+    jobs_root().join(format!("{job_id}.log"))
+}
+
+pub fn pipe_name() -> String {
+    if let Ok(override_name) = std::env::var("WINDOWS_GRADLE_QUEUE_PIPE") {
+        let trimmed = override_name.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    let user = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| "default".into());
+    let tag = sha256_short(&user.to_ascii_lowercase());
+    format!(r"\\.\pipe\WindowsGradleQueue.{tag}")
+}
+
+pub fn sha256_short(input: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(input.as_bytes());
+    let full = hex::encode(hasher.finalize());
+    full[..16].to_string()
+}
+
+pub fn strip_unc(path: PathBuf) -> PathBuf {
+    let s = path.to_string_lossy();
+    PathBuf::from(s.trim_start_matches(r"\\?\"))
+}
+
+pub fn canonical_path(path: &Path) -> PathBuf {
+    match std::fs::canonicalize(path) {
+        Ok(c) => strip_unc(c),
+        Err(_) => path.to_path_buf(),
+    }
+}
+
+/// Returns `(canonical_repo_root, normalized_case_insensitive_key)`.
+pub fn normalize_project_key(path: &Path) -> (PathBuf, String) {
+    let canon = canonical_path(path);
+    let key = canon
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase();
+    (canon, key)
+}
+
+pub fn find_gradlew(start: &Path) -> Option<PathBuf> {
+    let mut dir = canonical_path(start);
+    for _ in 0..8 {
+        let candidate = dir.join("gradlew.bat");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if !dir.pop() {
+            break;
+        }
+    }
+    None
 }
 
 fn is_transient_win_io_error(err: &std::io::Error) -> bool {
     if err.kind() == std::io::ErrorKind::PermissionDenied {
         return true;
     }
-    // ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33)
     matches!(err.raw_os_error(), Some(5 | 32 | 33))
 }
 
@@ -118,19 +197,6 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Err(last_err.unwrap_or_else(|| std::io::Error::other("atomic_write rename failed")))
 }
 
-pub fn gradle_user_home() -> PathBuf {
-    if let Some(home) = env_from_registry("GRADLE_USER_HOME") {
-        return PathBuf::from(home);
-    }
-    PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into())).join(".gradle")
-}
-
-pub fn hook_path() -> PathBuf {
-    gradle_user_home()
-        .join("init.d")
-        .join("windows-gradle-queue.gradle")
-}
-
 /// 用户 + 机器注册表 Environment 里的全部值（展开 REG_EXPAND_SZ）。
 /// JDK 清单把 JAVA_HOME / JAVA_HOME_* 当发现源，不把它们当成选中结果。
 pub(crate) fn iter_registry_env_values() -> Vec<(String, String)> {
@@ -157,34 +223,6 @@ fn push_registry_env(out: &mut Vec<(String, String)>, hive: winreg::HKEY, path: 
             out.push((name, expanded));
         }
     }
-}
-
-/// 通用环境变量读取：进程 → 用户注册表 → 机器注册表，展开 REG_EXPAND_SZ。
-/// 用于 GRADLE_USER_HOME 等路径类变量。
-fn env_from_registry(name: &str) -> Option<String> {
-    if let Ok(v) = std::env::var(name) {
-        let t = v.trim();
-        if !t.is_empty() {
-            return Some(expand_env(t));
-        }
-    }
-    read_registry_env(HKEY_CURRENT_USER, "Environment", name)
-        .or_else(|| {
-            read_registry_env(
-                HKEY_LOCAL_MACHINE,
-                r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
-                name,
-            )
-        })
-        .map(|v| expand_env(v.trim()))
-        .filter(|v| !v.is_empty())
-}
-
-fn read_registry_env(hive: winreg::HKEY, path: &str, name: &str) -> Option<String> {
-    let key = RegKey::predef(hive)
-        .open_subkey_with_flags(path, KEY_READ)
-        .ok()?;
-    key.get_value(name).ok()
 }
 
 fn expand_env(raw: &str) -> String {
@@ -239,4 +277,50 @@ pub fn shorten_project_path(raw: &str) -> String {
         normals[0],
         normals[normals.len() - 1]
     )
+}
+
+pub fn split_quoted_args(raw: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut in_token = false;
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == '\\' && q == '"' {
+                    if let Some(&next) = chars.peek() {
+                        if next == '"' || next == '\\' {
+                            current.push(next);
+                            chars.next();
+                            continue;
+                        }
+                    }
+                }
+                if c == q {
+                    quote = None;
+                } else {
+                    current.push(c);
+                }
+            }
+            None => {
+                if c == '"' || c == '\'' {
+                    quote = Some(c);
+                    in_token = true;
+                } else if c.is_whitespace() {
+                    if in_token {
+                        args.push(std::mem::take(&mut current));
+                        in_token = false;
+                    }
+                } else {
+                    current.push(c);
+                    in_token = true;
+                }
+            }
+        }
+    }
+    if in_token {
+        args.push(current);
+    }
+    args
 }

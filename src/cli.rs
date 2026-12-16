@@ -1,14 +1,19 @@
-use crate::{
-    console::ensure_utf8_console, hook_installed, install_hook, invoke, queue::snapshot_queue,
-    snapshot, stop_all_busy, stop_pid, stop_slot, t, uninstall_hook, Locale, QueueConfig,
-    QueueMode, SlotStop,
-};
+use crate::broker;
+use crate::broker::protocol::{JobState, JobWeight};
+use crate::client;
+use crate::config::{ConfigPatch, QueueConfig};
+use crate::console::ensure_utf8_console;
+use crate::i18n::{self, Locale};
+use crate::paths;
 use clap::{Parser, Subcommand};
+use std::io::Write;
 use std::path::PathBuf;
+
+pub const EXIT_STILL_RUNNING: i32 = 124;
 
 #[derive(Parser)]
 #[command(name = "gradle-queue")]
-#[command(about = "Windows Gradle 队列 / Machine-local Gradle queue")]
+#[command(about = "Windows Gradle 调度队列 / Machine-local Gradle Broker & Queue")]
 struct Cli {
     /// zh | en
     #[arg(long, global = true)]
@@ -19,52 +24,96 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Queue then run this repo's gradlew.bat
+    /// Run the single-instance local Named Pipe broker (auto-spawned on demand)
+    Broker,
+    /// Submit a Gradle build asynchronously and return jobId immediately
+    Submit {
+        #[arg(short = 'p', long = "project-dir")]
+        project_dir: Option<PathBuf>,
+        #[arg(long = "java-home", help = "Pin a JDK for this build only (must be compatible)")]
+        java_home: Option<String>,
+        #[arg(long, help = "light | normal | heavy")]
+        weight: Option<String>,
+        #[arg(long, help = "Attach if an identical build is already running on this project")]
+        attach: bool,
+        #[arg(long, help = "Output machine-readable JSON")]
+        json: bool,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        gradle_args: Vec<String>,
+    },
+    /// Wait for a submitted job (streams logs; exits 124 on timeout without cancelling the build)
+    Wait {
+        job_id: String,
+        #[arg(long, default_value_t = 300, help = "Max seconds to wait (0 = unlimited)")]
+        timeout: u64,
+        #[arg(long, default_value_t = 0, help = "Log byte offset to resume streaming from")]
+        offset: u64,
+        #[arg(long = "no-logs", help = "Do not stream build stdout/stderr")]
+        no_logs: bool,
+        #[arg(long, help = "Output final WaitResult as JSON")]
+        json: bool,
+    },
+    /// Submit and wait synchronously (disconnecting does NOT kill the build in the broker)
     Run {
-        #[arg(long)]
-        mode: Option<String>,
         #[arg(short = 'p', long = "project-dir")]
         project_dir: Option<PathBuf>,
         #[arg(long = "java-home", help = "Pin a JDK for this run only (must be compatible)")]
         java_home: Option<String>,
-        #[arg(long = "wait-minutes")]
-        wait_minutes: Option<u32>,
+        #[arg(long, help = "light | normal | heavy")]
+        weight: Option<String>,
+        #[arg(long, default_value_t = 0, help = "Max seconds to wait (0 = wait until finished)")]
+        timeout: u64,
+        #[arg(long, help = "Attach if an identical build is already running on this project")]
+        attach: bool,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         gradle_args: Vec<String>,
     },
-    /// Stop the process tree occupying a slot
-    Stop {
+    /// Show broker lanes, memory admission status, and queued/recent jobs
+    Status {
         #[arg(long)]
-        slot: Option<u32>,
-        #[arg(long)]
-        pid: Option<u32>,
+        json: bool,
+    },
+    /// Print recent log lines for a job
+    Logs {
+        job_id: String,
+        #[arg(long, default_value_t = 100)]
+        tail: usize,
+    },
+    /// Cancel a queued or running job (running jobs drain & stop their lane's Gradle daemon)
+    Cancel {
+        job_id: Option<String>,
         #[arg(long)]
         all: bool,
     },
-    Status,
+    /// Stop Gradle daemon(s) for a specific lane or all lanes
+    #[command(name = "stop-daemons")]
+    StopDaemons {
+        #[arg(long)]
+        lane: Option<u32>,
+    },
+    /// View or update configuration (hot-reloads into running broker)
     Config {
-        #[arg(long = "max-parallel")]
-        max_parallel: Option<u32>,
-        #[arg(long = "wait-minutes")]
-        wait_minutes: Option<u32>,
-        #[arg(
-            long = "java-home",
-            help = "Save JAVA_HOME in config (not used as compile default)"
-        )]
+        #[arg(long = "max-lanes")]
+        max_lanes: Option<u32>,
+        #[arg(long = "weight-budget")]
+        weight_budget: Option<u32>,
+        #[arg(long = "min-free-ram-mb")]
+        min_free_ram_mb: Option<u64>,
+        #[arg(long = "idle-timeout-sec")]
+        idle_timeout_sec: Option<u64>,
+        #[arg(long = "max-build-minutes")]
+        max_build_minutes: Option<u32>,
+        #[arg(long = "isolate-gradle-user-home")]
+        isolate_gradle_user_home: Option<String>,
+        #[arg(long = "java-home")]
         java_home: Option<String>,
         #[arg(long = "jdk-root")]
         jdk_root: Option<String>,
         #[arg(long = "scan-well-known")]
         scan_well_known: Option<String>,
-        #[arg(long)]
-        mode: Option<String>,
         #[arg(long = "set-locale")]
         set_locale: Option<String>,
     },
-    #[command(name = "install-hook")]
-    InstallHook,
-    #[command(name = "uninstall-hook")]
-    UninstallHook,
 }
 
 fn resolve_locale(cli: Option<&str>) -> Locale {
@@ -74,11 +123,28 @@ fn resolve_locale(cli: Option<&str>) -> Locale {
     QueueConfig::load().map(|c| c.locale).unwrap_or_default()
 }
 
+fn parse_bool_flag(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
 pub fn main_cli() -> i32 {
     ensure_utf8_console();
     let cli = Cli::parse();
     let locale = resolve_locale(cli.locale.as_deref());
-    match run(cli, locale) {
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("[GradleQueue] failed to start async runtime: {err}");
+            return 1;
+        }
+    };
+    match rt.block_on(dispatch(cli, locale)) {
         Ok(code) => code,
         Err(err) => {
             eprintln!("[GradleQueue] {err}");
@@ -87,214 +153,364 @@ pub fn main_cli() -> i32 {
     }
 }
 
-fn run(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
+async fn dispatch(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
     match cli.command {
+        Commands::Broker => {
+            broker::run_broker().await?;
+            Ok(0)
+        }
+        Commands::Submit {
+            project_dir,
+            java_home,
+            weight,
+            attach,
+            json,
+            gradle_args,
+        } => {
+            let parsed_weight = weight.as_deref().and_then(JobWeight::parse);
+            let req = match client::prepare_submit_request(
+                project_dir,
+                java_home,
+                parsed_weight,
+                attach,
+                gradle_args,
+                locale,
+                json,
+            ) {
+                Ok(r) => r,
+                Err((code, msg)) => {
+                    eprintln!("[GradleQueue] {msg}");
+                    return Ok(code);
+                }
+            };
+            let resp = client::submit(req).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&resp)?);
+            } else {
+                let key = if resp.coalesced {
+                    "job_coalesced"
+                } else {
+                    "job_submitted"
+                };
+                i18n::log(
+                    locale,
+                    key,
+                    &format!(
+                        "jobId={} state={} weight={} pos={} log={}",
+                        resp.job.id,
+                        resp.job.state.as_str(),
+                        resp.job.weight.as_str(),
+                        resp.queue_position,
+                        resp.job.log_path
+                    ),
+                );
+            }
+            Ok(0)
+        }
+        Commands::Wait {
+            job_id,
+            timeout,
+            offset,
+            no_logs,
+            json,
+        } => {
+            let result = client::wait_streaming(
+                &job_id,
+                timeout,
+                offset,
+                !no_logs && !json,
+                |chunk, _| {
+                    let _ = std::io::stdout().write_all(chunk.as_bytes());
+                    let _ = std::io::stdout().flush();
+                },
+                |state, task, elapsed| {
+                    if !json {
+                        let task_str = if task.is_empty() { "—" } else { task };
+                        eprintln!(
+                            "[GradleQueue] heartbeat jobId={job_id} state={} task={task_str} elapsed={elapsed}s",
+                            state.as_str()
+                        );
+                    }
+                },
+            )
+            .await?;
+
+            if json {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            }
+            Ok(finish_wait_exit_code(&result, locale, json))
+        }
         Commands::Run {
-            mode,
             project_dir,
             java_home,
-            wait_minutes,
+            weight,
+            timeout,
+            attach,
             gradle_args,
-        } => invoke(
-            mode.map(|m| QueueMode::parse(&m)),
-            project_dir,
-            java_home,
-            wait_minutes,
-            gradle_args,
-            Some(locale),
-        ),
-        Commands::Status => {
-            let cfg = QueueConfig::load()?;
-            let rows = snapshot(cfg.max_parallel)?;
-            let busy = rows.iter().filter(|r| r.busy).count();
-            println!(
-                "[GradleQueue] {} {busy} / {}",
-                t(locale, "status_slots_busy"),
-                cfg.max_parallel
+        } => {
+            let parsed_weight = weight.as_deref().and_then(JobWeight::parse);
+            let req = match client::prepare_submit_request(
+                project_dir,
+                java_home,
+                parsed_weight,
+                attach,
+                gradle_args,
+                locale,
+                false,
+            ) {
+                Ok(r) => r,
+                Err((code, msg)) => {
+                    eprintln!("[GradleQueue] {msg}");
+                    return Ok(code);
+                }
+            };
+            let resp = client::submit(req).await?;
+            let key = if resp.coalesced {
+                "job_coalesced"
+            } else {
+                "job_submitted"
+            };
+            i18n::log(
+                locale,
+                key,
+                &format!(
+                    "jobId={} state={} weight={} project={}",
+                    resp.job.id,
+                    resp.job.state.as_str(),
+                    resp.job.weight.as_str(),
+                    resp.job.project_dir
+                ),
             );
-            for row in rows {
-                if row.busy {
+            let result = client::wait_streaming(
+                &resp.job.id,
+                timeout,
+                0,
+                true,
+                |chunk, _| {
+                    let _ = std::io::stdout().write_all(chunk.as_bytes());
+                    let _ = std::io::stdout().flush();
+                },
+                |state, task, elapsed| {
+                    let task_str = if task.is_empty() { "—" } else { task };
+                    eprintln!(
+                        "[GradleQueue] heartbeat jobId={} state={} task={task_str} elapsed={elapsed}s",
+                        resp.job.id,
+                        state.as_str()
+                    );
+                },
+            )
+            .await?;
+
+            Ok(finish_wait_exit_code(&result, locale, false))
+        }
+        Commands::Status { json } => {
+            let snap = client::snapshot().await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&snap)?);
+                return Ok(0);
+            }
+            let busy = snap.lanes.iter().filter(|l| l.busy).count();
+            println!(
+                "[GradleQueue] brokerPid={} {} {busy}/{} (effective={}, weight={}/{}, freeRAM={}MB/{}MB, cpu={})",
+                snap.broker_pid,
+                i18n::t(locale, "status_lanes_busy"),
+                snap.lanes.len(),
+                snap.effective_max_lanes,
+                snap.used_weight,
+                snap.config.weight_budget,
+                snap.resources.avail_ram_mb,
+                snap.resources.total_ram_mb,
+                snap.resources.cpu_cores
+            );
+            for lane in &snap.lanes {
+                if lane.busy {
+                    let state_tag = if lane.draining { "DRAINING" } else { "RUNNING" };
                     println!(
-                        "  {} {}  pid={}  {}={}  {}  {}  {}{}",
-                        t(locale, "status_slot"),
-                        row.index,
-                        row.pid.unwrap_or(0),
-                        t(locale, "status_mode"),
-                        row.mode,
-                        crate::shorten_project_path(&row.project_dir),
-                        t(locale, "status_task"),
-                        if row.current_task.is_empty() {
+                        "  {} {}  [{state_tag}]  job={}  pid={}  {}  task={}",
+                        i18n::t(locale, "status_lane"),
+                        lane.id,
+                        lane.job_id.as_deref().unwrap_or("—"),
+                        lane.pid.unwrap_or(0),
+                        paths::shorten_project_path(&lane.project_dir),
+                        if lane.current_task.is_empty() {
                             "—"
                         } else {
-                            row.current_task.as_str()
-                        },
-                        if row.exe_name.is_empty() {
-                            String::new()
-                        } else if row.descendant_count > 0 {
-                            format!(
-                                "  {}  {} {}",
-                                row.exe_name,
-                                row.descendant_count,
-                                t(locale, "status_children")
-                            )
-                        } else {
-                            format!("  {}", row.exe_name)
+                            lane.current_task.as_str()
                         }
                     );
                 } else {
                     println!(
                         "  {} {}  {}",
-                        t(locale, "status_slot"),
-                        row.index,
-                        t(locale, "status_free")
+                        i18n::t(locale, "status_lane"),
+                        lane.id,
+                        i18n::t(locale, "status_free")
                     );
                 }
             }
-            let jobs = snapshot_queue()?;
-            if jobs.is_empty() {
-                println!("[GradleQueue] {}", t(locale, "status_queue_empty"));
+            let queued: Vec<_> = snap
+                .jobs
+                .iter()
+                .filter(|j| j.state == JobState::Queued)
+                .collect();
+            if queued.is_empty() {
+                println!("[GradleQueue] {}", i18n::t(locale, "status_queue_empty"));
             } else {
                 println!(
                     "[GradleQueue] {} {}",
-                    t(locale, "status_queue_header"),
-                    jobs.len()
+                    i18n::t(locale, "status_queue_header"),
+                    queued.len()
                 );
-                for job in &jobs {
-                    let state = if job.is_running() {
-                        t(locale, "status_job_running")
-                    } else {
-                        t(locale, "status_job_waiting")
-                    };
+                for job in queued {
                     println!(
-                        "  {}  pid={}  {}  {}",
-                        state,
-                        job.pid,
-                        crate::shorten_project_path(&job.project_dir),
-                        if job.gradle_args.is_empty() {
-                            "—"
-                        } else {
-                            job.gradle_args.as_str()
-                        }
+                        "  {}  weight={}  coalesced={}  {}  {}",
+                        job.id,
+                        job.weight.as_str(),
+                        job.coalesced_count,
+                        paths::shorten_project_path(&job.project_dir),
+                        job.gradle_args
                     );
                 }
             }
-            println!(
-                "[GradleQueue] {}",
-                if hook_installed() {
-                    t(locale, "status_hook_on")
-                } else {
-                    t(locale, "status_hook_off")
-                }
+            Ok(0)
+        }
+        Commands::Logs { job_id, tail } => {
+            let resp = client::logs(&job_id, tail).await?;
+            println!("{}", resp.content);
+            Ok(0)
+        }
+        Commands::Cancel { job_id, all } => {
+            if all {
+                let _ = client::cancel_all().await?;
+                i18n::log(locale, "job_cancelled", "all");
+            } else if let Some(id) = job_id {
+                let _ = client::cancel(&id).await?;
+                i18n::log(locale, "job_cancelled", &id);
+            } else {
+                anyhow::bail!("specify <job_id> or --all");
+            }
+            Ok(0)
+        }
+        Commands::StopDaemons { lane } => {
+            let _ = client::stop_lane_daemons(lane).await?;
+            i18n::log(
+                locale,
+                "daemons_stopped",
+                &lane
+                    .map(|l| format!("lane={l}"))
+                    .unwrap_or_else(|| "all".into()),
             );
             Ok(0)
         }
-        Commands::Stop { slot, pid, all } => {
-            let cfg = QueueConfig::load()?;
-            if all {
-                let pids = stop_all_busy(cfg.max_parallel)?;
-                if pids.is_empty() {
-                    println!("[GradleQueue] {}", t(locale, "status_free"));
-                } else {
-                    println!(
-                        "[GradleQueue] {}  pid={}",
-                        t(locale, "status_cleaned"),
-                        pids.iter()
-                            .map(|p| p.to_string())
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    );
-                }
-            } else if let Some(index) = slot {
-                match stop_slot(index, cfg.max_parallel)? {
-                    SlotStop::Stopped { pid } => {
-                        println!("[GradleQueue] {}  pid={pid}", t(locale, "status_cleaned"));
-                        return Ok(0);
-                    }
-                    SlotStop::Free { index } => {
-                        println!(
-                            "[GradleQueue] {} {}  {}",
-                            t(locale, "status_slot"),
-                            index,
-                            t(locale, "status_slot_free")
-                        );
-                        return Ok(1);
-                    }
-                    SlotStop::NotFound { index } => {
-                        println!(
-                            "[GradleQueue] {} {}  {}",
-                            t(locale, "status_slot"),
-                            index,
-                            t(locale, "status_slot_not_found")
-                        );
-                        return Ok(1);
-                    }
-                }
-            } else if let Some(pid) = pid {
-                stop_pid(pid)?;
-                println!("[GradleQueue] {}  pid={pid}", t(locale, "status_cleaned"));
-            } else {
-                anyhow::bail!("{}", t(locale, "error_stop_usage"));
-            }
-            Ok(0)
-        }
         Commands::Config {
-            max_parallel,
-            wait_minutes,
+            max_lanes,
+            weight_budget,
+            min_free_ram_mb,
+            idle_timeout_sec,
+            max_build_minutes,
+            isolate_gradle_user_home,
             java_home,
             jdk_root,
             scan_well_known,
-            mode,
             set_locale,
         } => {
-            let mut cfg = QueueConfig::load()?;
-            cfg.locale = locale;
-            if let Some(v) = max_parallel {
-                cfg.max_parallel = v.max(1);
-            }
-            if let Some(v) = wait_minutes {
-                cfg.wait_minutes = v.max(1);
-            }
-            if let Some(ref v) = java_home {
-                cfg.java_home = v.trim().to_string();
-            }
-            if let Some(ref v) = jdk_root {
-                if !v.trim().is_empty() {
-                    cfg.jdk_roots = vec![v.trim().to_string()];
+            let patch = ConfigPatch {
+                max_lanes,
+                weight_budget,
+                min_free_ram_mb,
+                idle_timeout_sec,
+                max_build_minutes,
+                broker_idle_exit_sec: None,
+                isolate_gradle_user_home: isolate_gradle_user_home
+                    .as_deref()
+                    .map(parse_bool_flag),
+                java_home: java_home.map(|s| s.trim().to_string()),
+                jdk_roots: jdk_root
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| vec![s]),
+                scan_well_known_jdks: scan_well_known.as_deref().map(parse_bool_flag),
+                locale: set_locale.as_deref().map(Locale::parse),
+                theme: None,
+                density: None,
+            };
+            let changing = patch.max_lanes.is_some()
+                || patch.weight_budget.is_some()
+                || patch.min_free_ram_mb.is_some()
+                || patch.idle_timeout_sec.is_some()
+                || patch.max_build_minutes.is_some()
+                || patch.isolate_gradle_user_home.is_some()
+                || patch.java_home.is_some()
+                || patch.jdk_roots.is_some()
+                || patch.scan_well_known_jdks.is_some()
+                || patch.locale.is_some();
+
+            let cfg = if changing {
+                if client::ping_existing().await {
+                    let snap = client::config_set(patch).await?;
+                    i18n::log(snap.config.locale, "config_saved", "");
+                    snap.config
+                } else {
+                    let current = QueueConfig::load()?;
+                    let updated = current.apply_patch(patch);
+                    updated.save()?;
+                    i18n::log(updated.locale, "config_saved", "");
+                    updated
                 }
-            }
-            if let Some(ref v) = scan_well_known {
-                cfg.scan_well_known_jdks = matches!(
-                    v.trim().to_ascii_lowercase().as_str(),
-                    "1" | "true" | "yes" | "on"
-                );
-            }
-            if let Some(ref v) = mode {
-                cfg.default_mode = QueueMode::parse(v);
-            }
-            if let Some(ref v) = set_locale {
-                cfg.locale = Locale::parse(v);
-            }
-            let changing = max_parallel.is_some()
-                || wait_minutes.is_some()
-                || java_home.is_some()
-                || jdk_root.is_some()
-                || scan_well_known.is_some()
-                || mode.is_some()
-                || set_locale.is_some();
-            if changing {
-                cfg.save()?;
-                println!("[GradleQueue] {}", t(cfg.locale, "config_saved"));
-            }
+            } else {
+                QueueConfig::load()?
+            };
             println!("{}", serde_json::to_string_pretty(&cfg)?);
             Ok(0)
         }
-        Commands::InstallHook => {
-            install_hook(locale)?;
-            Ok(0)
+    }
+}
+
+fn finish_wait_exit_code(
+    result: &crate::broker::protocol::WaitResult,
+    locale: Locale,
+    json: bool,
+) -> i32 {
+    if !result.finished {
+        if !json {
+            i18n::log(
+                locale,
+                "job_still_running",
+                &format!(
+                    "jobId={} state={} nextOffset={}",
+                    result.job.id,
+                    result.job.state.as_str(),
+                    result.next_offset
+                ),
+            );
         }
-        Commands::UninstallHook => {
-            uninstall_hook(locale)?;
-            Ok(0)
+        return EXIT_STILL_RUNNING;
+    }
+    if !json {
+        if result.job.workspace_mutated {
+            i18n::log(locale, "workspace_mutated", &result.job.project_dir);
         }
+        match result.job.state {
+            JobState::Succeeded | JobState::Failed => {
+                i18n::log(
+                    locale,
+                    "job_finished",
+                    &format!(
+                        "jobId={} state={} exit={}",
+                        result.job.id,
+                        result.job.state.as_str(),
+                        result.job.exit_code.unwrap_or(1)
+                    ),
+                );
+            }
+            JobState::Cancelled => i18n::log(locale, "job_cancelled", &result.job.id),
+            JobState::Stalled => i18n::log(locale, "job_stalled", &result.job.id),
+            JobState::TimedOut => i18n::log(locale, "job_timed_out", &result.job.id),
+            _ => {}
+        }
+    }
+    match result.job.state {
+        JobState::Succeeded => 0,
+        JobState::Failed => result.job.exit_code.unwrap_or(1),
+        _ => 1,
     }
 }

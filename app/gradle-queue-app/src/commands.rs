@@ -1,17 +1,14 @@
-//! 薄命令层：反序列化 → spawn_blocking(domain / worker / snapshot) → 序列化。
-//! 所有涉及磁盘/进程快照/子进程执行的命令均异步卸载至阻塞线程池，避免阻塞 WebView 主线程。
+//! 薄命令层：反序列化 → 转发本地 Broker Named Pipe 客户端 → 返回最新快照。
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gradle_queue::{
-    cancel_item, move_item, preview_tasks, scan_tasks, set_gradle_args, stop_all_busy, stop_pid, t,
-    ConfigPatch, QueueConfig,
+    client, preview_tasks, scan_tasks, t, ConfigPatch, LogsResponse, QueueConfig, TaskScan,
 };
 use serde::Deserialize;
 
 use crate::snapshot::{self, AppSnapshot};
-use crate::worker;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,108 +35,77 @@ where
 
 #[tauri::command(rename = "queue.snapshot")]
 pub async fn queue_snapshot() -> Result<AppSnapshot, String> {
-    run_blocking(snapshot::load).await
+    snapshot::load().await
 }
 
 #[tauri::command(rename = "queue.enqueue")]
 pub async fn queue_enqueue(req: EnqueueRequest) -> Result<AppSnapshot, String> {
-    run_blocking(move || {
-        worker::spawn_run(
+    let submit_req = run_blocking(move || {
+        let cfg = QueueConfig::load().map_err(err)?;
+        client::prepare_submit_for_ui(
             req.project_dir.trim(),
             req.task.trim(),
             req.extra_args.trim(),
-        )?;
-        snapshot::load()
+            cfg.locale,
+        )
     })
-    .await
+    .await?;
+    client::submit(submit_req).await.map_err(err)?;
+    snapshot::load().await
 }
 
 #[tauri::command(rename = "queue.cancel")]
 pub async fn queue_cancel(id: String) -> Result<AppSnapshot, String> {
-    run_blocking(move || {
-        cancel_item(&id).map_err(err)?;
-        snapshot::load()
-    })
-    .await
+    client::cancel(&id).await.map_err(err)?;
+    snapshot::load().await
 }
 
 #[tauri::command(rename = "queue.move")]
 pub async fn queue_move(id: String, delta: i32) -> Result<AppSnapshot, String> {
-    run_blocking(move || {
-        move_item(&id, delta).map_err(err)?;
-        snapshot::load()
-    })
-    .await
+    client::move_job(&id, delta).await.map_err(err)?;
+    snapshot::load().await
 }
 
 #[tauri::command(rename = "queue.setArgs")]
 pub async fn queue_set_args(id: String, gradle_args: String) -> Result<AppSnapshot, String> {
-    run_blocking(move || {
-        set_gradle_args(&id, &gradle_args).map_err(err)?;
-        snapshot::load()
-    })
-    .await
+    client::set_args(&id, &gradle_args).await.map_err(err)?;
+    snapshot::load().await
+}
+
+#[tauri::command(rename = "queue.logs")]
+pub async fn queue_logs(id: String, tail_lines: Option<usize>) -> Result<LogsResponse, String> {
+    client::logs(&id, tail_lines.unwrap_or(200))
+        .await
+        .map_err(err)
 }
 
 #[tauri::command(rename = "queue.previewTasks")]
-pub async fn queue_preview_tasks(project_dir: String) -> Result<gradle_queue::TaskScan, String> {
+pub async fn queue_preview_tasks(project_dir: String) -> Result<TaskScan, String> {
     run_blocking(move || Ok(preview_tasks(Path::new(project_dir.trim())))).await
 }
 
 #[tauri::command(rename = "queue.scanTasks")]
-pub async fn queue_scan_tasks(project_dir: String) -> Result<gradle_queue::TaskScan, String> {
+pub async fn queue_scan_tasks(project_dir: String) -> Result<TaskScan, String> {
     run_blocking(move || Ok(scan_tasks(Path::new(project_dir.trim())))).await
 }
 
-#[tauri::command(rename = "slots.stopPid")]
-pub async fn slots_stop_pid(pid: u32) -> Result<AppSnapshot, String> {
-    run_blocking(move || {
-        stop_pid(pid).map_err(err)?;
-        snapshot::load()
-    })
-    .await
+#[tauri::command(rename = "lanes.cancelAll")]
+pub async fn lanes_cancel_all() -> Result<AppSnapshot, String> {
+    client::cancel_all().await.map_err(err)?;
+    snapshot::load().await
 }
 
-#[tauri::command(rename = "slots.stopAll")]
-pub async fn slots_stop_all() -> Result<AppSnapshot, String> {
-    run_blocking(|| {
-        let cfg = QueueConfig::load().map_err(err)?;
-        stop_all_busy(cfg.max_parallel.max(1)).map_err(err)?;
-        snapshot::load()
-    })
-    .await
-}
-
-#[tauri::command(rename = "hook.install")]
-pub async fn hook_install() -> Result<AppSnapshot, String> {
-    run_blocking(|| {
-        let cfg = QueueConfig::load().map_err(err)?;
-        gradle_queue::install_hook(cfg.locale).map_err(err)?;
-        snapshot::load()
-    })
-    .await
-}
-
-#[tauri::command(rename = "hook.uninstall")]
-pub async fn hook_uninstall() -> Result<AppSnapshot, String> {
-    run_blocking(|| {
-        let cfg = QueueConfig::load().map_err(err)?;
-        gradle_queue::uninstall_hook(cfg.locale).map_err(err)?;
-        snapshot::load()
-    })
-    .await
+#[tauri::command(rename = "lanes.stopDaemons")]
+pub async fn lanes_stop_daemons(lane_id: Option<u32>) -> Result<AppSnapshot, String> {
+    client::stop_lane_daemons(lane_id).await.map_err(err)?;
+    snapshot::load().await
 }
 
 #[tauri::command(rename = "config.set")]
 pub async fn config_set(patch: ConfigPatch) -> Result<AppSnapshot, String> {
-    run_blocking(move || {
-        let mut config = QueueConfig::load().map_err(err)?;
-        config = config.apply_patch(patch);
-        config.save().map_err(err)?;
-        snapshot::invalidate_jdk_cache();
-        snapshot::load()
-    })
-    .await
+    client::config_set(patch).await.map_err(err)?;
+    snapshot::invalidate_jdk_cache();
+    snapshot::load().await
 }
 
 #[tauri::command(rename = "system.openPath")]

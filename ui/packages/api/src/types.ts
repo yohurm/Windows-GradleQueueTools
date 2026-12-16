@@ -1,23 +1,47 @@
 export type Locale = "zh" | "en";
-export type QueueMode = "Serial" | "Parallel";
 export type Theme = "system" | "light" | "dark";
 export type Density = "comfortable" | "compact";
+export type JobWeight = "light" | "normal" | "heavy";
+export type JobState =
+  | "queued"
+  | "running"
+  | "draining"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "stalled"
+  | "timedOut";
 
 export interface QueueConfig {
-  maxParallel: number;
+  /** 最大并行车道数（1 = 严格全机串行；默认 2 = 跨项目并行，同项目互斥）。 */
+  maxLanes: number;
+  /** 全机资源权重预算（Light=1, Normal=2, Heavy=4；默认 4）。 */
+  weightBudget: number;
+  /** 内存水位准入阈值（MB），低于此值时动态降级为单车道。 */
+  minFreeRamMb: number;
+  /** 构建期无输出看门狗超时（秒）。 */
+  idleTimeoutSec: number;
+  /** 单次构建硬超时（分钟）。 */
+  maxBuildMinutes: number;
+  /** Broker 空闲自动退出时间（秒）。 */
+  brokerIdleExitSec: number;
+  /** 可选：每条车道分配独立 GRADLE_USER_HOME。 */
+  isolateGradleUserHome: boolean;
   /** 本机 JAVA_HOME。只保存，不作为编译默认。 */
   javaHome: string;
-  /** 兼容旧配置，与 jdkRoots[0] 同步。 */
-  jdkRoot: string;
   /** JDK 扫描根（自身 + 一层子目录）。 */
   jdkRoots: string[];
   /** 是否并入常见安装位置 / JAVA_HOME* / JavaSoft。 */
   scanWellKnownJdks: boolean;
-  waitMinutes: number;
-  defaultMode: QueueMode;
   locale: Locale;
   theme: Theme;
   density: Density;
+}
+
+export interface SystemResources {
+  totalRamMb: number;
+  availRamMb: number;
+  cpuCores: number;
 }
 
 export interface JdkInfo {
@@ -27,28 +51,45 @@ export interface JdkInfo {
   source: string;
 }
 
-export interface SlotView {
-  index: number;
+export interface LaneView {
+  id: number;
   busy: boolean;
+  draining: boolean;
+  jobId: string | null;
   pid: number | null;
-  mode: string;
   projectDir: string;
   currentTask: string;
+  weight: JobWeight | null;
   startedUtc: string;
-  exeName: string;
-  descendantCount: number;
+  daemonDir: string;
 }
 
-export interface QueueItem {
+export interface JobView {
   id: string;
-  pid: number;
   projectDir: string;
+  projectKey: string;
   gradleArgs: string;
-  mode: string;
-  state: string;
+  gradleArgv: string[];
+  javaHome: string;
+  weight: JobWeight;
+  state: JobState;
+  laneId: number | null;
+  pid: number | null;
   currentTask: string;
   createdUtc: string;
-  cancelRequested: boolean;
+  startedUtc: string | null;
+  finishedUtc: string | null;
+  exitCode: number | null;
+  logPath: string;
+  coalescedCount: number;
+  workspaceMutated: boolean;
+  error: string | null;
+}
+
+export interface LogsResponse {
+  jobId: string;
+  logPath: string;
+  content: string;
 }
 
 export interface Identity {
@@ -57,16 +98,18 @@ export interface Identity {
 }
 
 export interface AppSnapshot {
+  brokerPid: number;
   config: QueueConfig;
-  slots: SlotView[];
-  jobs: QueueItem[];
-  hookInstalled: boolean;
-  hookPath: string;
+  resources: SystemResources;
+  usedWeight: number;
+  effectiveMaxLanes: number;
+  lanes: LaneView[];
+  jobs: JobView[];
   /** 设置里的 JAVA_HOME（合法 JDK 时才有值）。编译仍自动匹配。 */
   javaHome: string | null;
   /** 本机扫描到的全部 JDK。 */
   jdks: JdkInfo[];
-  slotRoot: string;
+  dataRoot: string;
   identity: Identity;
 }
 
@@ -91,41 +134,45 @@ export interface QueueSession {
   loading: boolean;
   refresh: () => Promise<void>;
   saveConfig: (patch: Partial<QueueConfig>, ok?: string) => Promise<void>;
-  installHook: (ok?: string) => Promise<void>;
-  uninstallHook: (ok?: string) => Promise<void>;
   enqueue: (req: EnqueueRequest, ok?: string) => Promise<void>;
   cancel: (id: string, ok?: string) => Promise<void>;
   move: (id: string, delta: number, ok?: string) => Promise<void>;
   setArgs: (id: string, gradleArgs: string, ok?: string) => Promise<void>;
+  logs: (id: string, tailLines?: number) => Promise<LogsResponse>;
   previewTasks: (projectDir: string) => Promise<TaskScan>;
   scanTasks: (projectDir: string) => Promise<TaskScan>;
-  stopPid: (pid: number, ok?: string) => Promise<void>;
-  stopAll: (ok?: string) => Promise<void>;
+  cancelAll: (ok?: string) => Promise<void>;
+  stopLaneDaemons: (laneId?: number, ok?: string) => Promise<void>;
   openPath: (path: string) => Promise<void>;
   pickDirectory: (title: string) => Promise<string | null>;
 }
 
 export const emptyConfig = (): QueueConfig => ({
-  maxParallel: 2,
+  maxLanes: 2,
+  weightBudget: 4,
+  minFreeRamMb: 4096,
+  idleTimeoutSec: 360,
+  maxBuildMinutes: 30,
+  brokerIdleExitSec: 300,
+  isolateGradleUserHome: false,
   javaHome: "",
-  jdkRoot: "D:\\Dev\\Env\\Java",
   jdkRoots: ["D:\\Dev\\Env\\Java"],
   scanWellKnownJdks: true,
-  waitMinutes: 25,
-  defaultMode: "Serial",
   locale: "zh",
   theme: "system",
   density: "comfortable",
 });
 
 export const emptySnapshot = (): AppSnapshot => ({
+  brokerPid: 0,
   config: emptyConfig(),
-  slots: [],
+  resources: { totalRamMb: 0, availRamMb: 0, cpuCores: 0 },
+  usedWeight: 0,
+  effectiveMaxLanes: 2,
+  lanes: [],
   jobs: [],
-  hookInstalled: false,
-  hookPath: "",
   javaHome: null,
   jdks: [],
-  slotRoot: "",
+  dataRoot: "",
   identity: { displayName: "Gradle 队列", version: "0.1.0" },
 });

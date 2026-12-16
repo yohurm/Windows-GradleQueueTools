@@ -1,5 +1,5 @@
 /**
- * 编译队列：入队表单 + 作业清单。
+ * 编译队列：入队表单 + 作业清单（实时接入本地 Broker）。
  * 副作用走注入的 QueueSession；本文件只持表单草稿。
  */
 
@@ -9,7 +9,8 @@ import {
   ipcMessage,
   shortenProjectPath,
   t,
-  type QueueItem,
+  type JobState,
+  type JobView,
   type QueueSession,
   type TaskScan,
 } from "@yohu/api";
@@ -36,6 +37,30 @@ import "./queue.css";
 const toaster = createToaster();
 const ROW_HEIGHT = 32;
 const SCAN_DEBOUNCE_MS = 400;
+
+function stateBadge(
+  state: JobState,
+  locale: "zh" | "en",
+): { text: string; tone: "neutral" | "accent" | "success" | "warn" | "error" } {
+  switch (state) {
+    case "running":
+      return { text: t(locale, "running"), tone: "warn" };
+    case "queued":
+      return { text: t(locale, "waiting"), tone: "neutral" };
+    case "draining":
+      return { text: t(locale, "draining"), tone: "error" };
+    case "succeeded":
+      return { text: t(locale, "succeeded"), tone: "success" };
+    case "failed":
+      return { text: t(locale, "failed"), tone: "error" };
+    case "cancelled":
+      return { text: t(locale, "cancelled"), tone: "neutral" };
+    case "stalled":
+      return { text: t(locale, "stalled"), tone: "error" };
+    case "timedOut":
+      return { text: t(locale, "timed_out"), tone: "error" };
+  }
+}
 
 export const QueueView: Component<{ session: QueueSession }> = (props) => {
   const locale = () => props.session.snapshot.config.locale;
@@ -108,13 +133,14 @@ export const QueueView: Component<{ session: QueueSession }> = (props) => {
     }
   };
 
-  const renderRow = (job: QueueItem, index: number) => {
-    const running = job.state.toLowerCase() === "running";
+  const renderRow = (job: JobView, index: number) => {
+    const badge = stateBadge(job.state, locale());
+    const coalesced = job.coalescedCount > 1 ? ` ×${job.coalescedCount}` : "";
     return (
       <div class="yohu-queue__cols">
         <span class="yohu-queue__cell yohu-queue__cell--mono">{index + 1}</span>
         <span class="yohu-queue__cell">
-          <YoBadge text={running ? t(locale(), "running") : t(locale(), "waiting")} tone={running ? "warn" : "neutral"} />
+          <YoBadge text={`${badge.text}${coalesced}`} tone={badge.tone} />
         </span>
         <span class="yohu-queue__cell" title={job.projectDir}>
           {shortenProjectPath(job.projectDir)}
@@ -122,8 +148,12 @@ export const QueueView: Component<{ session: QueueSession }> = (props) => {
         <span class="yohu-queue__cell yohu-queue__cell--mono" title={job.currentTask || job.gradleArgs}>
           {job.currentTask || job.gradleArgs || "—"}
         </span>
-        <span class="yohu-queue__cell yohu-queue__cell--mono">{job.gradleArgs || "—"}</span>
-        <span class="yohu-queue__cell yohu-queue__cell--mono">{job.pid || "—"}</span>
+        <span class="yohu-queue__cell yohu-queue__cell--mono">
+          {job.gradleArgs ? `${job.gradleArgs} [${job.weight}]` : "—"}
+        </span>
+        <span class="yohu-queue__cell yohu-queue__cell--mono">
+          {job.pid ?? (job.exitCode !== null ? `exit ${job.exitCode}` : "—")}
+        </span>
       </div>
     );
   };
@@ -235,7 +265,7 @@ export const QueueView: Component<{ session: QueueSession }> = (props) => {
                   x: event.clientX,
                   y: event.clientY,
                   ctx: {
-                    canMove: job.state.toLowerCase() === "waiting",
+                    canMove: job.state === "queued",
                     labels: {
                       up: t(locale(), "move_up"),
                       down: t(locale(), "move_down"),
@@ -255,25 +285,36 @@ export const QueueView: Component<{ session: QueueSession }> = (props) => {
         </Show>
       </YoPanel>
 
-      <Show when={selected()?.state.toLowerCase() === "waiting"}>
-        <div class="yohu-queue__actions">
-          <YoButton variant="secondary" onClick={() => void notify(() => props.session.move(selected()!.id, -1))}>
-            {t(locale(), "move_up")}
-          </YoButton>
-          <YoButton variant="secondary" onClick={() => void notify(() => props.session.move(selected()!.id, 1))}>
-            {t(locale(), "move_down")}
-          </YoButton>
-          <YoButton
-            variant="danger"
-            onClick={() => void notify(() => props.session.cancel(selected()!.id), t(locale(), "removed"))}
-          >
-            {t(locale(), "remove")}
-          </YoButton>
-          <YoTextField ariaLabel={t(locale(), "col_args")} value={editArgs()} onInput={setEditArgs} />
-          <YoButton variant="secondary" onClick={() => void notify(() => props.session.setArgs(selected()!.id, editArgs()))}>
-            {t(locale(), "save_args")}
-          </YoButton>
-        </div>
+      <Show when={selected()}>
+        {(job) => (
+          <div class="yohu-queue__actions">
+            <Show when={job().state === "queued"}>
+              <YoButton variant="secondary" onClick={() => void notify(() => props.session.move(job().id, -1))}>
+                {t(locale(), "move_up")}
+              </YoButton>
+              <YoButton variant="secondary" onClick={() => void notify(() => props.session.move(job().id, 1))}>
+                {t(locale(), "move_down")}
+              </YoButton>
+              <YoTextField ariaLabel={t(locale(), "col_args")} value={editArgs()} onInput={setEditArgs} />
+              <YoButton variant="secondary" onClick={() => void notify(() => props.session.setArgs(job().id, editArgs()))}>
+                {t(locale(), "save_args")}
+              </YoButton>
+            </Show>
+            <Show when={job().state === "queued" || job().state === "running"}>
+              <YoButton
+                variant="danger"
+                onClick={() => void notify(() => props.session.cancel(job().id), t(locale(), "removed"))}
+              >
+                {t(locale(), "remove")}
+              </YoButton>
+            </Show>
+            <Show when={job().logPath}>
+              <YoButton variant="secondary" onClick={() => void props.session.openPath(job().logPath)}>
+                {t(locale(), "open_log")}
+              </YoButton>
+            </Show>
+          </div>
+        )}
       </Show>
       <YoToaster toaster={toaster} />
     </YoPage>

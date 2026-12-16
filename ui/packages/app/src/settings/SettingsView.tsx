@@ -1,6 +1,5 @@
 /**
- * 设置面板：外观 / 队列 / 可选钩子 / 关于。
- * 钩子默认不安装；打开本页不会写入 init 文件。
+ * 设置面板：外观 / 调度与保护 / JDK 清单 / 关于。
  */
 
 import { Component, For, Show, createEffect, createSignal } from "solid-js";
@@ -13,7 +12,6 @@ import {
   type Density,
   type Locale,
   type QueueConfig,
-  type QueueMode,
   type QueueSession,
   type Theme,
 } from "@yohu/api";
@@ -68,12 +66,19 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
   const locale = () => props.session.snapshot.config.locale;
   const cfg = () => props.session.snapshot.config;
   const snap = () => props.session.snapshot;
-  const [maxDraft, setMaxDraft] = createSignal(String(cfg().maxParallel));
-  const [waitDraft, setWaitDraft] = createSignal(String(cfg().waitMinutes));
+
+  const [lanesDraft, setLanesDraft] = createSignal(String(cfg().maxLanes));
+  const [budgetDraft, setBudgetDraft] = createSignal(String(cfg().weightBudget));
+  const [ramDraft, setRamDraft] = createSignal(String(cfg().minFreeRamMb));
+  const [idleDraft, setIdleDraft] = createSignal(String(cfg().idleTimeoutSec));
+  const [maxBuildDraft, setMaxBuildDraft] = createSignal(String(cfg().maxBuildMinutes));
 
   createEffect(() => {
-    setMaxDraft(String(cfg().maxParallel));
-    setWaitDraft(String(cfg().waitMinutes));
+    setLanesDraft(String(cfg().maxLanes));
+    setBudgetDraft(String(cfg().weightBudget));
+    setRamDraft(String(cfg().minFreeRamMb));
+    setIdleDraft(String(cfg().idleTimeoutSec));
+    setMaxBuildDraft(String(cfg().maxBuildMinutes));
   });
 
   const UNSET = "__unset__";
@@ -109,10 +114,11 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
 
   const removeScanRoot = (root: string) => {
     const next = (cfg().jdkRoots ?? []).filter((r) => r !== root);
-    void persist({ jdkRoots: next.length ? next : [cfg().jdkRoot] }, "config_saved");
+    if (next.length > 0) {
+      void persist({ jdkRoots: next }, "config_saved");
+    }
   };
 
-  /** 只提交改动的字段，避免用过期快照覆盖并发的 CLI 配置修改。 */
   const persist = async (partial: Partial<QueueConfig>, okKey: "config_saved") => {
     try {
       await props.session.saveConfig(partial, t(locale(), okKey));
@@ -174,58 +180,115 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
 
         <YoPanel title={t(locale(), "settings_queue")}>
           <div class="yohu-settings__item">
-            <ItemHead label={t(locale(), "mode")} effect={t(locale(), "effect_now")} />
+            <ItemHead label={t(locale(), "max_lanes")} effect={t(locale(), "effect_now")} />
+            <div class="yohu-settings__item-control yohu-settings__item-control--number">
+              <YoTextField
+                type="number"
+                ariaLabel={t(locale(), "max_lanes")}
+                value={lanesDraft()}
+                onInput={setLanesDraft}
+                onBlur={(value) => {
+                  const n = Math.min(8, Math.max(1, Math.floor(Number(value)) || 1));
+                  setLanesDraft(String(n));
+                  if (n !== cfg().maxLanes) void persist({ maxLanes: n }, "config_saved");
+                }}
+              />
+            </div>
+            <div class="yohu-settings__item-hint">{t(locale(), "max_lanes_hint")}</div>
+          </div>
+
+          <div class="yohu-settings__item">
+            <ItemHead label={t(locale(), "weight_budget")} effect={t(locale(), "effect_now")} />
+            <div class="yohu-settings__item-control yohu-settings__item-control--number">
+              <YoTextField
+                type="number"
+                ariaLabel={t(locale(), "weight_budget")}
+                value={budgetDraft()}
+                onInput={setBudgetDraft}
+                onBlur={(value) => {
+                  const n = Math.min(16, Math.max(1, Math.floor(Number(value)) || 4));
+                  setBudgetDraft(String(n));
+                  if (n !== cfg().weightBudget) void persist({ weightBudget: n }, "config_saved");
+                }}
+              />
+            </div>
+            <div class="yohu-settings__item-hint">{t(locale(), "weight_budget_hint")}</div>
+          </div>
+
+          <div class="yohu-settings__item">
+            <ItemHead label={t(locale(), "min_free_ram")} effect={t(locale(), "effect_now")} />
+            <div class="yohu-settings__item-control yohu-settings__item-control--number">
+              <YoTextField
+                type="number"
+                ariaLabel={t(locale(), "min_free_ram")}
+                value={ramDraft()}
+                onInput={setRamDraft}
+                onBlur={(value) => {
+                  const n = Math.max(0, Math.floor(Number(value)) || 0);
+                  setRamDraft(String(n));
+                  if (n !== cfg().minFreeRamMb) void persist({ minFreeRamMb: n }, "config_saved");
+                }}
+              />
+            </div>
+            <div class="yohu-settings__item-hint">{t(locale(), "min_free_ram_hint")}</div>
+          </div>
+
+          <div class="yohu-settings__item">
+            <ItemHead label={t(locale(), "idle_timeout")} effect={t(locale(), "effect_now")} />
+            <div class="yohu-settings__item-control yohu-settings__item-control--number">
+              <YoTextField
+                type="number"
+                ariaLabel={t(locale(), "idle_timeout")}
+                value={idleDraft()}
+                onInput={setIdleDraft}
+                onBlur={(value) => {
+                  const n = Math.max(30, Math.floor(Number(value)) || 360);
+                  setIdleDraft(String(n));
+                  if (n !== cfg().idleTimeoutSec)
+                    void persist({ idleTimeoutSec: n }, "config_saved");
+                }}
+              />
+            </div>
+          </div>
+
+          <div class="yohu-settings__item">
+            <ItemHead label={t(locale(), "max_build_minutes")} effect={t(locale(), "effect_now")} />
+            <div class="yohu-settings__item-control yohu-settings__item-control--number">
+              <YoTextField
+                type="number"
+                ariaLabel={t(locale(), "max_build_minutes")}
+                value={maxBuildDraft()}
+                onInput={setMaxBuildDraft}
+                onBlur={(value) => {
+                  const n = Math.max(1, Math.floor(Number(value)) || 30);
+                  setMaxBuildDraft(String(n));
+                  if (n !== cfg().maxBuildMinutes)
+                    void persist({ maxBuildMinutes: n }, "config_saved");
+                }}
+              />
+            </div>
+          </div>
+
+          <div class="yohu-settings__item">
+            <ItemHead label={t(locale(), "isolate_gradle_home")} effect={t(locale(), "effect_now")} />
             <div class="yohu-settings__item-control">
-              <YoSegmentedButton
-                ariaLabel={t(locale(), "mode")}
-                value={cfg().defaultMode}
-                items={[
-                  { value: "Serial", label: t(locale(), "serial") },
-                  { value: "Parallel", label: t(locale(), "parallel") },
-                ]}
-                onChange={(value) => void persist({ defaultMode: value as QueueMode }, "config_saved")}
+              <YoSwitch
+                ariaLabel={t(locale(), "isolate_gradle_home")}
+                checked={Boolean(cfg().isolateGradleUserHome)}
+                onChange={(checked) =>
+                  void persist({ isolateGradleUserHome: checked }, "config_saved")
+                }
               />
             </div>
-            <div class="yohu-settings__item-hint">{t(locale(), "parallel_hint")}</div>
+            <div class="yohu-settings__item-hint">{t(locale(), "isolate_gradle_home_hint")}</div>
           </div>
+
           <div class="yohu-settings__item">
-            <ItemHead label={t(locale(), "max_parallel")} effect={t(locale(), "effect_now")} />
-            <div class="yohu-settings__item-control yohu-settings__item-control--number">
-              <YoTextField
-                type="number"
-                ariaLabel={t(locale(), "max_parallel")}
-                value={maxDraft()}
-                onInput={setMaxDraft}
-                onBlur={(value) => {
-                  const n = Math.max(1, Math.floor(Number(value)) || 1);
-                  setMaxDraft(String(n));
-                  if (n !== cfg().maxParallel) void persist({ maxParallel: n }, "config_saved");
-                }}
-              />
-            </div>
-          </div>
-          <div class="yohu-settings__item">
-            <ItemHead label={t(locale(), "wait_minutes")} effect={t(locale(), "effect_now")} />
-            <div class="yohu-settings__item-control yohu-settings__item-control--number">
-              <YoTextField
-                type="number"
-                ariaLabel={t(locale(), "wait_minutes")}
-                value={waitDraft()}
-                onInput={setWaitDraft}
-                onBlur={(value) => {
-                  const n = Math.max(1, Math.floor(Number(value)) || 1);
-                  setWaitDraft(String(n));
-                  if (n !== cfg().waitMinutes) void persist({ waitMinutes: n }, "config_saved");
-                }}
-              />
-            </div>
-          </div>
-          <div class="yohu-settings__item">
-            <ItemHead label={t(locale(), "slots_folder")} effect={t(locale(), "effect_now")} />
+            <ItemHead label={t(locale(), "data_folder")} effect={t(locale(), "effect_now")} />
             <PathOpenField
-              path={snap().slotRoot}
+              path={snap().dataRoot}
               openLabel={t(locale(), "open")}
-              onOpen={() => void props.session.openPath(snap().slotRoot)}
+              onOpen={() => void props.session.openPath(snap().dataRoot)}
             />
           </div>
         </YoPanel>
@@ -276,7 +339,7 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
               </YoButton>
             </div>
             <div class="yohu-settings__roots">
-              <For each={cfg().jdkRoots ?? [cfg().jdkRoot]}>
+              <For each={cfg().jdkRoots}>
                 {(root) => {
                   const parts = splitPathEnds(root);
                   return (
@@ -315,54 +378,14 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
           </div>
         </YoPanel>
 
-        <YoPanel title={t(locale(), "settings_hook")}>
-          <div class="yohu-settings__item">
-            <ItemHead
-              label={snap().hookInstalled ? t(locale(), "hook_on") : t(locale(), "hook_off")}
-              effect={t(locale(), "effect_now")}
-            />
-            <div class="yohu-settings__item-control">
-              <YoButton
-                variant="secondary"
-                onClick={() =>
-                  void props.session
-                    .installHook(t(locale(), "hook_installed"))
-                    .then(() => toaster.show(t(locale(), "hook_installed"), "success"))
-                    .catch((error) => toaster.show(ipcMessage(error), "error"))
-                }
-              >
-                {t(locale(), "install_hook")}
-              </YoButton>
-              <YoButton
-                variant="ghost"
-                onClick={() =>
-                  void props.session
-                    .uninstallHook(t(locale(), "hook_removed"))
-                    .then(() => toaster.show(t(locale(), "hook_removed"), "success"))
-                    .catch((error) => toaster.show(ipcMessage(error), "error"))
-                }
-              >
-                {t(locale(), "remove_hook")}
-              </YoButton>
-            </div>
-            <div class="yohu-settings__item-hint">{t(locale(), "hook_default")}</div>
-          </div>
-          <div class="yohu-settings__item">
-            <ItemHead label={t(locale(), "hook_path")} effect={t(locale(), "effect_now")} />
-            <PathOpenField
-              path={snap().hookPath}
-              openLabel={t(locale(), "open")}
-              onOpen={() => void props.session.openPath(snap().hookPath)}
-            />
-          </div>
-        </YoPanel>
-
         <YoPanel title={t(locale(), "settings_about")}>
           <div class="yohu-settings__about">
             <img class="yohu-settings__about-icon" src={APP_ICON_SRC} alt="" />
             <div>
               <div class="yohu-settings__about-name">{t(locale(), "app_name")}</div>
-              <div class="yohu-settings__item-hint">v{snap().identity.version}</div>
+              <div class="yohu-settings__item-hint">
+                v{snap().identity.version} · Broker PID {snap().brokerPid || "—"}
+              </div>
             </div>
           </div>
         </YoPanel>

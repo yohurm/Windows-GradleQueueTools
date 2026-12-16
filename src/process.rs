@@ -3,20 +3,22 @@ use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
+#[cfg(test)]
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, OpenProcess, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_TERMINATE,
+    GetExitCodeProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
 
+#[cfg(test)]
 const STILL_ACTIVE: u32 = 259;
 
 #[derive(Debug, Clone)]
 pub struct ProcessRow {
     pub pid: u32,
     pub parent: u32,
-    pub name: String,
 }
 
+#[cfg(test)]
 pub fn is_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
@@ -62,7 +64,6 @@ pub fn snapshot_processes() -> Vec<ProcessRow> {
                 rows.push(ProcessRow {
                     pid: entry.th32ProcessID,
                     parent: entry.th32ParentProcessID,
-                    name: wchar_to_string(&entry.szExeFile),
                 });
                 if Process32NextW(snap, &mut entry) == 0 {
                     break;
@@ -120,11 +121,6 @@ pub fn kill_tree(pid: u32) -> bool {
         any = true;
     }
     any
-}
-
-fn wchar_to_string(buf: &[u16]) -> String {
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..len])
 }
 
 #[cfg(test)]

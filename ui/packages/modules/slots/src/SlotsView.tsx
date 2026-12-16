@@ -1,6 +1,5 @@
 /**
- * 槽位占用：内核锁快照 + 进程树清理。
- * 副作用走注入的 QueueSession。
+ * 执行车道：Broker 内存态车道快照 + 作业取消 / 精准车道 Daemon 清理。
  */
 
 import { Component } from "solid-js";
@@ -9,8 +8,8 @@ import {
   ipcMessage,
   shortenProjectPath,
   t,
+  type LaneView,
   type QueueSession,
-  type SlotView,
 } from "@yohu/api";
 import {
   YoBadge,
@@ -32,8 +31,8 @@ const ROW_HEIGHT = 36;
 
 export const SlotsView: Component<{ session: QueueSession }> = (props) => {
   const locale = () => props.session.snapshot.config.locale;
-  const slots = () => props.session.snapshot.slots;
-  const busy = () => slots().filter((row) => row.busy).length;
+  const lanes = () => props.session.snapshot.lanes;
+  const busy = () => lanes().filter((row) => row.busy).length;
 
   const notify = async (op: () => Promise<void>, ok?: string): Promise<void> => {
     try {
@@ -44,29 +43,24 @@ export const SlotsView: Component<{ session: QueueSession }> = (props) => {
     }
   };
 
-  const renderRow = (row: SlotView) => {
-    const pidText = row.pid
-      ? row.exeName
-        ? `${row.pid}  ${row.exeName}`
-        : String(row.pid)
-      : "—";
-    const pidTitle =
-      row.descendantCount > 0
-        ? `pid=${row.pid}  ${row.descendantCount} ${t(locale(), "children")}`
-        : `pid=${row.pid ?? ""}`;
+  const renderRow = (row: LaneView) => {
+    const stateText = row.draining
+      ? t(locale(), "draining")
+      : row.busy
+        ? t(locale(), "busy")
+        : t(locale(), "free");
+    const stateTone = row.draining ? "error" : row.busy ? "warn" : "success";
+
     return (
       <div class="yohu-slots__cols">
-        <span class="yohu-slots__cell yohu-slots__cell--mono">{row.index}</span>
+        <span class="yohu-slots__cell yohu-slots__cell--mono">{row.id}</span>
         <span class="yohu-slots__cell">
-          <YoBadge
-            text={row.busy ? t(locale(), "busy") : t(locale(), "free")}
-            tone={row.busy ? "warn" : "success"}
-          />
+          <YoBadge text={stateText} tone={stateTone} />
         </span>
-        <span class="yohu-slots__cell yohu-slots__cell--mono" title={pidTitle}>
-          {pidText}
+        <span class="yohu-slots__cell yohu-slots__cell--mono">
+          {row.pid ?? "—"}
         </span>
-        <span class="yohu-slots__cell">{row.mode || "—"}</span>
+        <span class="yohu-slots__cell">{row.weight ?? "—"}</span>
         <span class="yohu-slots__cell" title={row.projectDir}>
           {row.busy ? shortenProjectPath(row.projectDir) : "—"}
         </span>
@@ -74,16 +68,26 @@ export const SlotsView: Component<{ session: QueueSession }> = (props) => {
           {row.busy ? row.currentTask || "—" : "—"}
         </span>
         <span class="yohu-slots__cell">
-          <YoButton
-            size="sm"
-            variant="danger"
-            disabled={!row.busy || !row.pid}
-            onClick={() => {
-              if (row.pid) void notify(() => props.session.stopPid(row.pid!), t(locale(), "cleaned"));
-            }}
-          >
-            {t(locale(), "cleanup")}
-          </YoButton>
+          {row.busy && row.jobId ? (
+            <YoButton
+              size="sm"
+              variant="danger"
+              disabled={row.draining}
+              onClick={() => {
+                if (row.jobId) void notify(() => props.session.cancel(row.jobId!), t(locale(), "cleaned"));
+              }}
+            >
+              {t(locale(), "cleanup")}
+            </YoButton>
+          ) : (
+            <YoButton
+              size="sm"
+              variant="ghost"
+              onClick={() => void notify(() => props.session.stopLaneDaemons(row.id), t(locale(), "cleaned"))}
+            >
+              {t(locale(), "stop_daemon")}
+            </YoButton>
+          )}
         </span>
       </div>
     );
@@ -95,15 +99,21 @@ export const SlotsView: Component<{ session: QueueSession }> = (props) => {
         title={t(locale(), "slots_title")}
         leading={
           <YoBadge
-            text={`${t(locale(), "slots_busy")}  ${busy()} / ${props.session.snapshot.config.maxParallel}`}
+            text={`${t(locale(), "slots_busy")}  ${busy()} / ${props.session.snapshot.effectiveMaxLanes}`}
             tone={busy() > 0 ? "warn" : "success"}
           />
         }
       >
         <YoButton
+          variant="secondary"
+          onClick={() => void notify(() => props.session.stopLaneDaemons(undefined), t(locale(), "cleaned"))}
+        >
+          {t(locale(), "stop_all_daemons")}
+        </YoButton>
+        <YoButton
           variant="danger"
           disabled={busy() === 0}
-          onClick={() => void notify(() => props.session.stopAll(), t(locale(), "cleaned"))}
+          onClick={() => void notify(() => props.session.cancelAll(), t(locale(), "cleaned"))}
         >
           {t(locale(), "cleanup_all")}
         </YoButton>
@@ -129,9 +139,9 @@ export const SlotsView: Component<{ session: QueueSession }> = (props) => {
         </div>
         <div class="yohu-slots__list-body">
           <YoVirtualList
-            items={slots}
+            items={lanes}
             itemHeight={ROW_HEIGHT}
-            getItemKey={(row) => row.index}
+            getItemKey={(row) => row.id}
             renderRow={renderRow}
             ariaLabel={t(locale(), "slots_title")}
           />

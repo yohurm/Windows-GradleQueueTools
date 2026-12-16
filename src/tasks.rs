@@ -1,6 +1,6 @@
 use crate::config::QueueConfig;
 use crate::jdk_inventory;
-use crate::run::find_gradlew;
+use crate::paths::find_gradlew;
 use crate::toolchain;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -121,11 +121,10 @@ fn query_gradle_tasks(wrapper: &Path, repo: &Path, java_home: &str) -> anyhow::R
         std::env::var("PATH").unwrap_or_default()
     );
     let output = Command::new(wrapper)
-        .args(["-Dwindows.gradle.queue.skip=1", "tasks", "--console=plain"])
+        .args(["tasks", "--console=plain"])
         .current_dir(repo)
         .env("JAVA_HOME", java_home)
         .env("PATH", path)
-        .env_remove("WINDOWS_GRADLE_QUEUE_SKIP")
         .stdin(std::process::Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .output()?;

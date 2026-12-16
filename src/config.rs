@@ -4,12 +4,6 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum QueueMode {
-    Serial,
-    Parallel,
-}
-
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UiTheme {
@@ -27,43 +21,39 @@ pub enum UiDensity {
     Compact,
 }
 
-impl QueueMode {
-    pub fn parse(raw: &str) -> Self {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "parallel" => QueueMode::Parallel,
-            _ => QueueMode::Serial,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            QueueMode::Serial => "Serial",
-            QueueMode::Parallel => "Parallel",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct QueueConfig {
-    #[serde(default = "default_max_parallel")]
-    pub max_parallel: u32,
+    /// 最大并行车道数（1 = 严格全机串行；默认 2 = 跨项目受控并行，同项目永远互斥）。
+    #[serde(default = "default_max_lanes")]
+    pub max_lanes: u32,
+    /// 全机资源权重预算（Light=1, Normal=2, Heavy=4；默认 4）。
+    #[serde(default = "default_weight_budget")]
+    pub weight_budget: u32,
+    /// 内存水位准入阈值（MB）：可用物理内存低于此值时动态降级为单车道，防 Kotlin/Gradle Daemon OOM。
+    #[serde(default = "default_min_free_ram_mb")]
+    pub min_free_ram_mb: u64,
+    /// 构建期无输出看门狗超时（秒）：连续无 stdout/stderr 输出超过此时间自动中止并进入 Draining。
+    #[serde(default = "default_idle_timeout_sec")]
+    pub idle_timeout_sec: u64,
+    /// 单次构建硬超时（分钟）。
+    #[serde(default = "default_max_build_minutes")]
+    pub max_build_minutes: u32,
+    /// Broker 空闲自动退出时间（秒）。
+    #[serde(default = "default_broker_idle_exit_sec")]
+    pub broker_idle_exit_sec: u64,
+    /// 可选：为每个 Lane 分配独立 GRADLE_USER_HOME（默认关闭，默认只隔离 daemon.registry.base）。
+    #[serde(default)]
+    pub isolate_gradle_user_home: bool,
     /// 本机 JAVA_HOME（设置页可改）。只写入配置，不作为编译默认。
     #[serde(default)]
     pub java_home: String,
-    /// 兼容旧配置：写入时与 jdkRoots[0] 同步。
-    #[serde(default = "default_jdk_root")]
-    pub jdk_root: String,
     /// JDK 扫描根（每个根只扫自身 + 一层子目录）。
-    #[serde(default)]
+    #[serde(default = "default_jdk_roots")]
     pub jdk_roots: Vec<String>,
     /// 是否并入常见安装位置 / JAVA_HOME* / JavaSoft 注册表（默认开）。
     #[serde(default = "default_scan_well_known")]
     pub scan_well_known_jdks: bool,
-    #[serde(default = "default_wait_minutes")]
-    pub wait_minutes: u32,
-    #[serde(default = "default_mode")]
-    pub default_mode: QueueMode,
     #[serde(default)]
     pub locale: Locale,
     #[serde(default)]
@@ -72,52 +62,66 @@ pub struct QueueConfig {
     pub density: UiDensity,
 }
 
-/// 配置的部分字段补丁：窗口每次只写用户改动的字段，
-/// 其余字段以磁盘当前值为准，避免用过期快照覆盖并发的 CLI 修改。
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ConfigPatch {
-    pub max_parallel: Option<u32>,
+    pub max_lanes: Option<u32>,
+    pub weight_budget: Option<u32>,
+    pub min_free_ram_mb: Option<u64>,
+    pub idle_timeout_sec: Option<u64>,
+    pub max_build_minutes: Option<u32>,
+    pub broker_idle_exit_sec: Option<u64>,
+    pub isolate_gradle_user_home: Option<bool>,
     pub java_home: Option<String>,
-    pub jdk_root: Option<String>,
     pub jdk_roots: Option<Vec<String>>,
     pub scan_well_known_jdks: Option<bool>,
-    pub wait_minutes: Option<u32>,
-    pub default_mode: Option<QueueMode>,
     pub locale: Option<Locale>,
     pub theme: Option<UiTheme>,
     pub density: Option<UiDensity>,
 }
 
-const MAX_PARALLEL_CAP: u32 = 8;
-const WAIT_MINUTES_CAP: u32 = 120;
+const MAX_LANES_CAP: u32 = 8;
+const MAX_WEIGHT_BUDGET: u32 = 16;
+const MAX_BUILD_MINUTES_CAP: u32 = 180;
 
-fn default_max_parallel() -> u32 {
+fn default_max_lanes() -> u32 {
     2
 }
-fn default_jdk_root() -> String {
-    "D:\\Dev\\Env\\Java".into()
+fn default_weight_budget() -> u32 {
+    4
+}
+fn default_min_free_ram_mb() -> u64 {
+    4096
+}
+fn default_idle_timeout_sec() -> u64 {
+    360
+}
+fn default_max_build_minutes() -> u32 {
+    30
+}
+fn default_broker_idle_exit_sec() -> u64 {
+    300
+}
+fn default_jdk_roots() -> Vec<String> {
+    vec!["D:\\Dev\\Env\\Java".into()]
 }
 fn default_scan_well_known() -> bool {
     true
-}
-fn default_wait_minutes() -> u32 {
-    25
-}
-fn default_mode() -> QueueMode {
-    QueueMode::Serial
 }
 
 impl Default for QueueConfig {
     fn default() -> Self {
         Self {
-            max_parallel: default_max_parallel(),
+            max_lanes: default_max_lanes(),
+            weight_budget: default_weight_budget(),
+            min_free_ram_mb: default_min_free_ram_mb(),
+            idle_timeout_sec: default_idle_timeout_sec(),
+            max_build_minutes: default_max_build_minutes(),
+            broker_idle_exit_sec: default_broker_idle_exit_sec(),
+            isolate_gradle_user_home: false,
             java_home: String::new(),
-            jdk_root: default_jdk_root(),
-            jdk_roots: vec![default_jdk_root()],
+            jdk_roots: default_jdk_roots(),
             scan_well_known_jdks: default_scan_well_known(),
-            wait_minutes: default_wait_minutes(),
-            default_mode: default_mode(),
             locale: Locale::Zh,
             theme: UiTheme::default(),
             density: UiDensity::default(),
@@ -142,32 +146,42 @@ impl QueueConfig {
             paths::atomic_write(&path, &initial)?;
         }
         let raw = paths::read_to_string_retry(&path)?;
-        let mut cfg: QueueConfig = serde_json::from_str(&raw)?;
+        let mut cfg: QueueConfig = serde_json::from_str(&raw).unwrap_or_default();
         cfg.normalize();
         Ok(cfg)
     }
 
     pub fn apply_patch(&self, patch: ConfigPatch) -> Self {
         let mut next = self.clone();
-        if let Some(v) = patch.max_parallel {
-            next.max_parallel = v;
+        if let Some(v) = patch.max_lanes {
+            next.max_lanes = v;
+        }
+        if let Some(v) = patch.weight_budget {
+            next.weight_budget = v;
+        }
+        if let Some(v) = patch.min_free_ram_mb {
+            next.min_free_ram_mb = v;
+        }
+        if let Some(v) = patch.idle_timeout_sec {
+            next.idle_timeout_sec = v;
+        }
+        if let Some(v) = patch.max_build_minutes {
+            next.max_build_minutes = v;
+        }
+        if let Some(v) = patch.broker_idle_exit_sec {
+            next.broker_idle_exit_sec = v;
+        }
+        if let Some(v) = patch.isolate_gradle_user_home {
+            next.isolate_gradle_user_home = v;
         }
         if let Some(v) = patch.java_home {
             next.java_home = v;
         }
         if let Some(v) = patch.jdk_roots {
             next.jdk_roots = v;
-        } else if let Some(v) = patch.jdk_root {
-            next.jdk_roots = vec![v];
         }
         if let Some(v) = patch.scan_well_known_jdks {
             next.scan_well_known_jdks = v;
-        }
-        if let Some(v) = patch.wait_minutes {
-            next.wait_minutes = v;
-        }
-        if let Some(v) = patch.default_mode {
-            next.default_mode = v;
         }
         if let Some(v) = patch.locale {
             next.locale = v;
@@ -178,6 +192,7 @@ impl QueueConfig {
         if let Some(v) = patch.density {
             next.density = v;
         }
+        next.normalize();
         next
     }
 
@@ -191,28 +206,27 @@ impl QueueConfig {
     }
 
     fn normalize(&mut self) {
-        self.max_parallel = self.max_parallel.clamp(1, MAX_PARALLEL_CAP);
-        self.wait_minutes = self.wait_minutes.clamp(1, WAIT_MINUTES_CAP);
+        self.max_lanes = self.max_lanes.clamp(1, MAX_LANES_CAP);
+        self.weight_budget = self.weight_budget.clamp(1, MAX_WEIGHT_BUDGET);
+        self.min_free_ram_mb = self.min_free_ram_mb.min(65536);
+        self.idle_timeout_sec = self.idle_timeout_sec.clamp(30, 3600);
+        self.max_build_minutes = self.max_build_minutes.clamp(1, MAX_BUILD_MINUTES_CAP);
+        self.broker_idle_exit_sec = self.broker_idle_exit_sec.clamp(30, 86400);
         self.java_home = self.java_home.trim().to_string();
-        let mut roots: Vec<String> = self
+        let mut seen = Vec::new();
+        for root in self
             .jdk_roots
             .iter()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .collect();
-        if roots.is_empty() && !self.jdk_root.trim().is_empty() {
-            roots.push(self.jdk_root.trim().to_string());
-        }
-        if roots.is_empty() {
-            roots.push(default_jdk_root());
-        }
-        let mut seen = Vec::new();
-        for root in roots {
+        {
             if !seen.iter().any(|s: &String| s.eq_ignore_ascii_case(&root)) {
                 seen.push(root);
             }
         }
+        if seen.is_empty() {
+            seen = default_jdk_roots();
+        }
         self.jdk_roots = seen;
-        self.jdk_root = self.jdk_roots[0].clone();
     }
 }

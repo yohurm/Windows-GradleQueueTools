@@ -1,5 +1,3 @@
-use std::os::windows::io::AsRawHandle;
-use std::process::Child;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -10,6 +8,10 @@ use windows_sys::Win32::System::JobObjects::{
 pub struct JobGuard {
     handle: HANDLE,
 }
+
+// Win32 Job Object handles are process-global kernel handles and can be moved between threads safely.
+unsafe impl Send for JobGuard {}
+unsafe impl Sync for JobGuard {}
 
 impl JobGuard {
     pub fn new() -> anyhow::Result<Self> {
@@ -22,8 +24,8 @@ impl JobGuard {
                 );
             }
             let mut info = std::mem::zeroed::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
-            // KILL_ON_JOB_CLOSE：本进程被杀时清掉 wrapper 树。
-            // BREAKAWAY_OK：Gradle daemon 可以主动脱离，避免每次编译结束都杀掉 daemon。
+            // KILL_ON_JOB_CLOSE：中止/崩溃时立即清掉 wrapper 树。
+            // BREAKAWAY_OK：正常编译结束时允许 Gradle Daemon 保持存活（异常中止由 Lane Draining 精准 --stop）。
             info.BasicLimitInformation.LimitFlags =
                 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
             let ok = SetInformationJobObject(
@@ -43,9 +45,12 @@ impl JobGuard {
         }
     }
 
-    pub fn assign(&self, child: &Child) -> anyhow::Result<()> {
+    pub fn assign_raw(&self, process_handle: HANDLE) -> anyhow::Result<()> {
+        if process_handle.is_null() {
+            anyhow::bail!("AssignProcessToJobObject: null process handle");
+        }
         unsafe {
-            let ok = AssignProcessToJobObject(self.handle, child.as_raw_handle() as HANDLE);
+            let ok = AssignProcessToJobObject(self.handle, process_handle);
             if ok == 0 {
                 anyhow::bail!(
                     "AssignProcessToJobObject failed: {}",

@@ -10,13 +10,14 @@ edition = "2021"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "process", "macros"] }
 gradle-queue = { path = "." }
 
 [package]
 name = "gradle-queue"
 version.workspace = true
 edition.workspace = true
-description = "Machine-local Gradle slot queue for Windows"
+description = "Machine-local Gradle Broker & Queue for Windows"
 publish = false
 
 [lib]
@@ -26,8 +27,11 @@ path = "src/lib.rs"
 [dependencies]
 anyhow.workspace = true
 clap = { version = "4", features = ["derive"] }
+hex = "0.4"
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
+tokio.workspace = true
 winreg = "0.55"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",

@@ -1,14 +1,17 @@
 {
-    "theme":  "system",
-    "waitMinutes":  25,
-    "defaultMode":  "Serial",
-    "javaHome":  "",
-    "jdkRoot":  "D:\\Dev\\Env\\Java",
-    "jdkRoots":  [
-        "D:\\Dev\\Env\\Java"
-    ],
-    "scanWellKnownJdks":  true,
-    "maxParallel":  2,
-    "locale":  "zh",
-    "density":  "comfortable"
+  "maxLanes": 2,
+  "weightBudget": 4,
+  "minFreeRamMb": 4096,
+  "idleTimeoutSec": 360,
+  "maxBuildMinutes": 30,
+  "brokerIdleExitSec": 300,
+  "isolateGradleUserHome": false,
+  "javaHome": "",
+  "jdkRoots": [
+    "D:\\Dev\\Env\\Java"
+  ],
+  "scanWellKnownJdks": true,
+  "locale": "zh",
+  "theme": "system",
+  "density": "comfortable"
 }
