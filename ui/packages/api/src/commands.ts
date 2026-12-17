@@ -33,4 +33,8 @@ export const lanesStopDaemons = (laneId?: number) =>
 export const configSet = (patch: Partial<QueueConfig>) =>
   invoke<AppSnapshot>("config.set", { patch });
 
+export const setupApply = () => invoke<AppSnapshot>("setup.apply");
+
+export const setupTeardown = () => invoke<AppSnapshot>("setup.teardown");
+
 export const systemOpenPath = (path: string) => invoke<void>("system.openPath", { path });

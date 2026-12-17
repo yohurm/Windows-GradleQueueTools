@@ -21,10 +21,74 @@ pub enum UiDensity {
     Compact,
 }
 
+/// Daemon 池隔离策略：
+/// - Auto（默认）：有效车道=1 时共享单一热 Daemon 池（省内存、复用 Studio 热缓存）；有效车道>1 时按车道隔离 registry。
+/// - Shared：始终共享默认 Daemon 池。
+/// - PerLane：始终按车道隔离 `-Dorg.gradle.daemon.registry.base`。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DaemonIsolation {
+    #[default]
+    Auto,
+    Shared,
+    PerLane,
+}
+
+impl DaemonIsolation {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "shared" => Some(Self::Shared),
+            "perlane" | "per-lane" | "per_lane" => Some(Self::PerLane),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Shared => "shared",
+            Self::PerLane => "perLane",
+        }
+    }
+}
+
+/// Fail-Fast 防绕过守卫策略（写入 %GRADLE_USER_HOME%\init.d，零锁、不排队）：
+/// - AgentOnly（默认）：仅拦截带 AI Agent 环境变量且未经过 Broker 的裸 gradlew，IDE 与人工终端完全放行。
+/// - Strict：拦截所有未经过 Broker 的非 IDE gradlew（包括普通终端）。
+/// - Off：关闭并移除守卫脚本。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GuardMode {
+    #[default]
+    AgentOnly,
+    Strict,
+    Off,
+}
+
+impl GuardMode {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "agentonly" | "agent-only" | "agent_only" | "agent" => Some(Self::AgentOnly),
+            "strict" | "all" => Some(Self::Strict),
+            "off" | "none" | "disabled" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AgentOnly => "agentOnly",
+            Self::Strict => "strict",
+            Self::Off => "off",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct QueueConfig {
-    /// 最大并行车道数（1 = 严格全机串行；默认 2 = 跨项目受控并行，同项目永远互斥）。
+    /// 最大并行车道数：0 = Auto（默认统一策略：<=20GB RAM 自动 1 车道保热复用，>20GB 自动 2 车道）；1..8 手动指定。
     #[serde(default = "default_max_lanes")]
     pub max_lanes: u32,
     /// 全机资源权重预算（Light=1, Normal=2, Heavy=4；默认 4）。
@@ -42,7 +106,13 @@ pub struct QueueConfig {
     /// Broker 空闲自动退出时间（秒）。
     #[serde(default = "default_broker_idle_exit_sec")]
     pub broker_idle_exit_sec: u64,
-    /// 可选：为每个 Lane 分配独立 GRADLE_USER_HOME（默认关闭，默认只隔离 daemon.registry.base）。
+    /// Daemon 池隔离策略（默认 auto）。
+    #[serde(default)]
+    pub daemon_isolation: DaemonIsolation,
+    /// Fail-Fast 防绕过守卫策略（默认 agentOnly）。
+    #[serde(default)]
+    pub guard_mode: GuardMode,
+    /// 可选：为每个 Lane 分配独立 GRADLE_USER_HOME（默认关闭）。
     #[serde(default)]
     pub isolate_gradle_user_home: bool,
     /// 本机 JAVA_HOME（设置页可改）。只写入配置，不作为编译默认。
@@ -71,6 +141,8 @@ pub struct ConfigPatch {
     pub idle_timeout_sec: Option<u64>,
     pub max_build_minutes: Option<u32>,
     pub broker_idle_exit_sec: Option<u64>,
+    pub daemon_isolation: Option<DaemonIsolation>,
+    pub guard_mode: Option<GuardMode>,
     pub isolate_gradle_user_home: Option<bool>,
     pub java_home: Option<String>,
     pub jdk_roots: Option<Vec<String>>,
@@ -83,9 +155,11 @@ pub struct ConfigPatch {
 const MAX_LANES_CAP: u32 = 8;
 const MAX_WEIGHT_BUDGET: u32 = 16;
 const MAX_BUILD_MINUTES_CAP: u32 = 180;
+/// 物理内存 <= 20 GB 时，Auto 策略默认单车道保热复用，避免多 JVM 互杀。
+const AUTO_PARALLEL_MIN_TOTAL_RAM_MB: u64 = 20 * 1024;
 
 fn default_max_lanes() -> u32 {
-    2
+    0
 }
 fn default_weight_budget() -> u32 {
     4
@@ -100,7 +174,7 @@ fn default_max_build_minutes() -> u32 {
     30
 }
 fn default_broker_idle_exit_sec() -> u64 {
-    300
+    1800
 }
 fn default_jdk_roots() -> Vec<String> {
     vec!["D:\\Dev\\Env\\Java".into()]
@@ -118,6 +192,8 @@ impl Default for QueueConfig {
             idle_timeout_sec: default_idle_timeout_sec(),
             max_build_minutes: default_max_build_minutes(),
             broker_idle_exit_sec: default_broker_idle_exit_sec(),
+            daemon_isolation: DaemonIsolation::Auto,
+            guard_mode: GuardMode::AgentOnly,
             isolate_gradle_user_home: false,
             java_home: String::new(),
             jdk_roots: default_jdk_roots(),
@@ -132,6 +208,18 @@ impl Default for QueueConfig {
 impl QueueConfig {
     pub fn path() -> PathBuf {
         paths::config_path()
+    }
+
+    /// Resolves configured max_lanes (0 = hardware-adaptive Auto policy).
+    pub fn resolved_max_lanes(&self, total_ram_mb: u64) -> u32 {
+        if self.max_lanes > 0 {
+            return self.max_lanes.clamp(1, MAX_LANES_CAP);
+        }
+        if total_ram_mb > AUTO_PARALLEL_MIN_TOTAL_RAM_MB {
+            2
+        } else {
+            1
+        }
     }
 
     pub fn load() -> anyhow::Result<Self> {
@@ -171,6 +259,12 @@ impl QueueConfig {
         if let Some(v) = patch.broker_idle_exit_sec {
             next.broker_idle_exit_sec = v;
         }
+        if let Some(v) = patch.daemon_isolation {
+            next.daemon_isolation = v;
+        }
+        if let Some(v) = patch.guard_mode {
+            next.guard_mode = v;
+        }
         if let Some(v) = patch.isolate_gradle_user_home {
             next.isolate_gradle_user_home = v;
         }
@@ -206,7 +300,7 @@ impl QueueConfig {
     }
 
     fn normalize(&mut self) {
-        self.max_lanes = self.max_lanes.clamp(1, MAX_LANES_CAP);
+        self.max_lanes = self.max_lanes.min(MAX_LANES_CAP);
         self.weight_budget = self.weight_budget.clamp(1, MAX_WEIGHT_BUDGET);
         self.min_free_ram_mb = self.min_free_ram_mb.min(65536);
         self.idle_timeout_sec = self.idle_timeout_sec.clamp(30, 3600);

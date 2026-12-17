@@ -9,7 +9,9 @@ import {
   ipcMessage,
   splitPathEnds,
   t,
+  type DaemonIsolation,
   type Density,
+  type GuardMode,
   type Locale,
   type QueueConfig,
   type QueueSession,
@@ -188,13 +190,31 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
                 value={lanesDraft()}
                 onInput={setLanesDraft}
                 onBlur={(value) => {
-                  const n = Math.min(8, Math.max(1, Math.floor(Number(value)) || 1));
+                  const raw = Math.floor(Number(value));
+                  const n = Number.isNaN(raw) ? 0 : Math.min(8, Math.max(0, raw));
                   setLanesDraft(String(n));
                   if (n !== cfg().maxLanes) void persist({ maxLanes: n }, "config_saved");
                 }}
               />
             </div>
             <div class="yohu-settings__item-hint">{t(locale(), "max_lanes_hint")}</div>
+          </div>
+
+          <div class="yohu-settings__item">
+            <ItemHead label={t(locale(), "daemon_isolation")} effect={t(locale(), "effect_now")} />
+            <div class="yohu-settings__item-control">
+              <YoSelect
+                value={cfg().daemonIsolation}
+                options={[
+                  { value: "auto", label: t(locale(), "daemon_auto") },
+                  { value: "shared", label: t(locale(), "daemon_shared") },
+                  { value: "perLane", label: t(locale(), "daemon_per_lane") },
+                ]}
+                onChange={(value) =>
+                  void persist({ daemonIsolation: value as DaemonIsolation }, "config_saved")
+                }
+              />
+            </div>
           </div>
 
           <div class="yohu-settings__item">
@@ -375,6 +395,54 @@ export const SettingsView: Component<{ session: QueueSession }> = (props) => {
                 </For>
               </div>
             </Show>
+          </div>
+        </YoPanel>
+
+        <YoPanel title={t(locale(), "settings_setup")}>
+          <div class="yohu-settings__item">
+            <ItemHead label={t(locale(), "guard_mode")} effect={t(locale(), "effect_now")} />
+            <div class="yohu-settings__item-control">
+              <YoSelect
+                value={cfg().guardMode}
+                options={[
+                  { value: "agentOnly", label: t(locale(), "guard_agent_only") },
+                  { value: "strict", label: t(locale(), "guard_strict") },
+                  { value: "off", label: t(locale(), "guard_off") },
+                ]}
+                onChange={(value) =>
+                  void persist({ guardMode: value as GuardMode }, "config_saved")
+                }
+              />
+              <YoButton
+                variant="secondary"
+                onClick={() =>
+                  void props.session
+                    .applySetup(t(locale(), "setup_done"))
+                    .then(() => toaster.show(t(locale(), "setup_done"), "success"))
+                    .catch((error) => toaster.show(ipcMessage(error), "error"))
+                }
+              >
+                {t(locale(), "setup_apply")}
+              </YoButton>
+              <YoButton
+                variant="ghost"
+                onClick={() =>
+                  void props.session
+                    .teardownSetup(t(locale(), "setup_removed"))
+                    .then(() => toaster.show(t(locale(), "setup_removed"), "success"))
+                    .catch((error) => toaster.show(ipcMessage(error), "error"))
+                }
+              >
+                {t(locale(), "setup_teardown")}
+              </YoButton>
+            </div>
+            <div class="yohu-settings__item-hint">{t(locale(), "guard_hint")}</div>
+            <div class="yohu-settings__item-hint">
+              {snap()
+                .setup.skills.filter((s) => s.hostExists)
+                .map((s) => `${s.host}: ${s.installed ? "OK" : "—"}`)
+                .join(" · ")}
+            </div>
           </div>
         </YoPanel>
 

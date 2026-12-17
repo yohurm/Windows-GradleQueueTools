@@ -51,7 +51,9 @@ gradle-queue.exe run -p "<仓库绝对路径>" assembleDebug
 | `logs <jobId>` | 查看作业日志尾部（`--tail N`） |
 | `cancel <jobId> \| --all` | 取消排队或运行中作业（运行中作业进入 `Draining` 精准停该车道 Daemon） |
 | `stop-daemons [--lane N]` | 精准清理指定车道或全部车道的 Gradle Daemon |
-| `config` | 查看或热更新配置 |
+| `setup [--guard-mode ...]` | 一键本机集成：自动同步内置 Skill 到全部已安装 Agent（Cursor / Antigravity / Claude）、写入零锁 Fail-Fast 防绕过守卫、清理旧版遗留 |
+| `teardown` | 一键卸载本机集成与守卫 |
+| `config` | 查看或热更新配置（默认 `maxLanes=0` 自动策略、`daemonIsolation=auto`、`guardMode=agentOnly`） |
 | `broker` | 运行本地 Named Pipe 调度器（通常自动按需拉起） |
 
 ## 配置（`config/config.json`）

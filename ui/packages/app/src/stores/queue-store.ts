@@ -15,6 +15,8 @@ import {
   queueScanTasks,
   queueSetArgs,
   queueSnapshot,
+  setupApply,
+  setupTeardown,
   systemOpenPath,
   type AppSnapshot,
   type EnqueueRequest,
@@ -70,6 +72,8 @@ export const queueStore = {
   scanTasks: (projectDir: string) => queueScanTasks(projectDir),
   cancelAll: (ok?: string) => run(lanesCancelAll, ok),
   stopLaneDaemons: (laneId?: number, ok?: string) => run(() => lanesStopDaemons(laneId), ok),
+  applySetup: (ok?: string) => run(setupApply, ok),
+  teardownSetup: (ok?: string) => run(setupTeardown, ok),
   openPath: (path: string) => systemOpenPath(path),
   pickDirectory: (title: string) => dialogOpenDirectory({ title }),
 };
@@ -90,6 +94,8 @@ export function sessionFromStore(): QueueSession {
     scanTasks: queueStore.scanTasks,
     cancelAll: queueStore.cancelAll,
     stopLaneDaemons: queueStore.stopLaneDaemons,
+    applySetup: queueStore.applySetup,
+    teardownSetup: queueStore.teardownSetup,
     openPath: queueStore.openPath,
     pickDirectory: queueStore.pickDirectory,
   };

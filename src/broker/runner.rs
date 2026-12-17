@@ -1,6 +1,7 @@
 use crate::broker::protocol::JobState;
 use crate::broker::scheduler::DispatchAssignment;
 use crate::broker::BrokerState;
+use crate::config::DaemonIsolation;
 use crate::job::JobGuard;
 use crate::paths;
 use crate::stamp;
@@ -30,9 +31,16 @@ pub async fn run_job(
     let lane_id = assignment.lane_id;
     let repo_root = Path::new(&assignment.project_dir).to_path_buf();
 
-    let (cfg, resources) = {
+    let (cfg, resources, eff_lanes) = {
         let sched = state.sched.lock().unwrap();
-        (sched.config.clone(), sys::query_system_resources())
+        let res = sys::query_system_resources();
+        let eff = sched.effective_max_lanes(res);
+        (sched.config.clone(), res, eff)
+    };
+    let use_lane_daemon_dir = match cfg.daemon_isolation {
+        DaemonIsolation::PerLane => true,
+        DaemonIsolation::Shared => false,
+        DaemonIsolation::Auto => eff_lanes > 1,
     };
 
     // OS-level project lock safety belt (in addition to in-memory project mutex).
@@ -128,19 +136,22 @@ pub async fn run_job(
         return;
     }
 
-    // Build Gradle command with per-lane daemon registry isolation and adaptive --max-workers.
+    // Build Gradle command: always inject broker token for Fail-Fast bypass guard.
     let mut cmd = Command::new(&wrapper);
-    cmd.arg(format!(
-        "-Dorg.gradle.daemon.registry.base={}",
-        daemon_dir.display()
-    ));
+    cmd.arg("-Dwindows.gradle.queue.broker=1");
+    if use_lane_daemon_dir {
+        cmd.arg(format!(
+            "-Dorg.gradle.daemon.registry.base={}",
+            daemon_dir.display()
+        ));
+    }
 
     let has_max_workers = assignment
         .gradle_argv
         .iter()
         .any(|a| a == "--max-workers" || a.starts_with("--max-workers="));
-    if cfg.max_lanes > 1 && !has_max_workers {
-        let workers = (resources.cpu_cores / cfg.max_lanes.max(1)).clamp(2, 8);
+    if eff_lanes > 1 && !has_max_workers {
+        let workers = (resources.cpu_cores / eff_lanes.max(1)).clamp(2, 8);
         cmd.arg(format!("--max-workers={workers}"));
     }
 
@@ -348,9 +359,10 @@ pub async fn run_job(
                 t.abort();
             }
 
-            // 2. Cleanly stop ONLY this lane's Gradle daemon, with targeted java.exe fallback.
+            // 2. Cleanly stop this lane's Gradle daemon (when isolated) or project daemon.
             stop_lane_daemons(
                 lane_id,
+                use_lane_daemon_dir,
                 Some(&wrapper),
                 Some(&repo_root),
                 Some(&assignment.java_home),
@@ -367,6 +379,7 @@ pub async fn run_job(
 /// Never touches other lanes or Android Studio daemons.
 pub async fn stop_lane_daemons(
     lane_id: u32,
+    use_lane_daemon_dir: bool,
     wrapper: Option<&Path>,
     repo_root: Option<&Path>,
     java_home: Option<&str>,
@@ -378,8 +391,11 @@ pub async fn stop_lane_daemons(
     let mut clean_stop_ok = false;
     if let (Some(w), Some(repo), Some(jh)) = (wrapper, repo_root, java_home) {
         let mut stop_cmd = Command::new(w);
+        stop_cmd.arg("-Dwindows.gradle.queue.broker=1");
+        if use_lane_daemon_dir {
+            stop_cmd.arg(format!("-Dorg.gradle.daemon.registry.base={daemon_dir_str}"));
+        }
         stop_cmd
-            .arg(format!("-Dorg.gradle.daemon.registry.base={daemon_dir_str}"))
             .arg("--stop")
             .current_dir(repo)
             .env("JAVA_HOME", jh)
@@ -409,7 +425,7 @@ pub async fn stop_lane_daemons(
         }
     }
 
-    if !clean_stop_ok {
+    if !clean_stop_ok && use_lane_daemon_dir {
         let needle = daemon_dir_str.clone();
         let _ = tokio::task::spawn_blocking(move || sys::kill_java_matching_cmdline(&needle)).await;
     }

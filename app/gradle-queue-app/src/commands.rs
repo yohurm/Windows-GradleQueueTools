@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use gradle_queue::{
-    client, preview_tasks, scan_tasks, t, ConfigPatch, LogsResponse, QueueConfig, TaskScan,
+    apply_setup, client, preview_tasks, scan_tasks, t, teardown_setup, ConfigPatch, GuardMode,
+    LogsResponse, QueueConfig, TaskScan,
 };
 use serde::Deserialize;
 
@@ -105,6 +106,33 @@ pub async fn lanes_stop_daemons(lane_id: Option<u32>) -> Result<AppSnapshot, Str
 pub async fn config_set(patch: ConfigPatch) -> Result<AppSnapshot, String> {
     client::config_set(patch).await.map_err(err)?;
     snapshot::invalidate_jdk_cache();
+    snapshot::load().await
+}
+
+#[tauri::command(rename = "setup.apply")]
+pub async fn setup_apply() -> Result<AppSnapshot, String> {
+    run_blocking(|| {
+        let cfg = QueueConfig::load().map_err(err)?;
+        apply_setup(cfg.guard_mode).map_err(err)?;
+        Ok(())
+    })
+    .await?;
+    snapshot::load().await
+}
+
+#[tauri::command(rename = "setup.teardown")]
+pub async fn setup_teardown() -> Result<AppSnapshot, String> {
+    client::config_set(ConfigPatch {
+        guard_mode: Some(GuardMode::Off),
+        ..Default::default()
+    })
+    .await
+    .map_err(err)?;
+    run_blocking(|| {
+        teardown_setup().map_err(err)?;
+        Ok(())
+    })
+    .await?;
     snapshot::load().await
 }
 

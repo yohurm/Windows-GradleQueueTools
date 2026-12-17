@@ -16,7 +16,9 @@ use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const DETACHED_PROCESS: u32 = 0x00000008;
+const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
 const ERROR_FILE_NOT_FOUND: i32 = 2;
+const ERROR_ACCESS_DENIED: i32 = 5;
 const ERROR_PIPE_BUSY: i32 = 231;
 
 /// Connects to the local Named Pipe broker, auto-spawning `gradle-queue broker` if needed.
@@ -47,14 +49,29 @@ pub async fn connect_or_spawn() -> anyhow::Result<NamedPipeClient> {
 
 fn spawn_broker_process() -> anyhow::Result<()> {
     let exe = std::env::current_exe()?;
-    Command::new(exe)
+    // Best-effort breakaway from caller's Job Object (e.g. AI Agent shell runners)
+    // so the Broker and warm Gradle Daemons survive after a short `submit` command exits.
+    let res = Command::new(&exe)
         .arg("broker")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-        .spawn()?;
-    Ok(())
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
+        .spawn();
+    match res {
+        Ok(_) => Ok(()),
+        Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED) => {
+            Command::new(&exe)
+                .arg("broker")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                .spawn()?;
+            Ok(())
+        }
+        Err(err) => Err(err.into()),
+    }
 }
 
 pub async fn call<T: DeserializeOwned>(req: &BrokerRequest) -> anyhow::Result<T> {

@@ -197,6 +197,51 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Err(last_err.unwrap_or_else(|| std::io::Error::other("atomic_write rename failed")))
 }
 
+pub fn gradle_user_home() -> PathBuf {
+    if let Some(home) = env_from_registry("GRADLE_USER_HOME") {
+        return PathBuf::from(home);
+    }
+    PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into())).join(".gradle")
+}
+
+pub fn guard_init_script_path() -> PathBuf {
+    gradle_user_home()
+        .join("init.d")
+        .join("windows-gradle-queue-guard.gradle")
+}
+
+pub fn legacy_hook_path() -> PathBuf {
+    gradle_user_home()
+        .join("init.d")
+        .join("windows-gradle-queue.gradle")
+}
+
+fn env_from_registry(name: &str) -> Option<String> {
+    if let Ok(v) = std::env::var(name) {
+        let t = v.trim();
+        if !t.is_empty() {
+            return Some(expand_env(t));
+        }
+    }
+    read_registry_env(HKEY_CURRENT_USER, "Environment", name)
+        .or_else(|| {
+            read_registry_env(
+                HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+                name,
+            )
+        })
+        .map(|v| expand_env(v.trim()))
+        .filter(|v| !v.is_empty())
+}
+
+fn read_registry_env(hive: winreg::HKEY, path: &str, name: &str) -> Option<String> {
+    let key = RegKey::predef(hive)
+        .open_subkey_with_flags(path, KEY_READ)
+        .ok()?;
+    key.get_value(name).ok()
+}
+
 /// 用户 + 机器注册表 Environment 里的全部值（展开 REG_EXPAND_SZ）。
 /// JDK 清单把 JAVA_HOME / JAVA_HOME_* 当发现源，不把它们当成选中结果。
 pub(crate) fn iter_registry_env_values() -> Vec<(String, String)> {

@@ -51,9 +51,10 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
-    pub fn new(config: QueueConfig) -> Self {
+    pub fn new(config: QueueConfig, total_ram_mb: u64) -> Self {
+        let resolved_lanes = config.resolved_max_lanes(total_ram_mb);
         let mut lanes = Vec::new();
-        for id in 0..config.max_lanes {
+        for id in 0..resolved_lanes {
             lanes.push(LaneSlot { id, job_id: None });
         }
         Self {
@@ -67,8 +68,8 @@ impl Scheduler {
         }
     }
 
-    pub fn update_config(&mut self, next: QueueConfig) {
-        let target_lanes = next.max_lanes;
+    pub fn update_config(&mut self, next: QueueConfig, total_ram_mb: u64) {
+        let target_lanes = next.resolved_max_lanes(total_ram_mb);
         self.config = next;
         while (self.lanes.len() as u32) < target_lanes {
             let id = self.lanes.len() as u32;
@@ -195,7 +196,7 @@ impl Scheduler {
     }
 
     pub fn effective_max_lanes(&self, resources: SystemResources) -> u32 {
-        let configured = self.config.max_lanes.max(1);
+        let configured = self.config.resolved_max_lanes(resources.total_ram_mb);
         if configured <= 1 {
             return 1;
         }
@@ -591,7 +592,7 @@ mod tests {
 
     #[test]
     fn same_project_never_runs_in_parallel_and_coalesces_duplicates() {
-        let mut sched = Scheduler::new(QueueConfig::default());
+        let mut sched = Scheduler::new(QueueConfig::default(), plenty_ram().total_ram_mb);
         let r1 = sched.submit(req(r"D:\Repos\AppA", &["assembleDebug"]));
         let dispatched1 = sched.dispatch_ready(plenty_ram());
         assert_eq!(dispatched1.len(), 1);
@@ -624,7 +625,7 @@ mod tests {
 
     #[test]
     fn cross_project_light_overtakes_heavy_and_runs_in_parallel_within_budget() {
-        let mut sched = Scheduler::new(QueueConfig::default());
+        let mut sched = Scheduler::new(QueueConfig::default(), plenty_ram().total_ram_mb);
         // ProjA Normal (2) + ProjB Normal (2) = 4 <= budget(4) -> both run in parallel!
         let a = sched.submit(req(r"D:\Repos\AppA", &["assembleDebug"]));
         let b = sched.submit(req(r"D:\Repos\AppB", &["assembleDebug"]));
@@ -648,10 +649,20 @@ mod tests {
 
     #[test]
     fn low_ram_dynamically_caps_concurrency_to_one_lane() {
-        let mut sched = Scheduler::new(QueueConfig::default());
+        let mut cfg = QueueConfig::default();
+        cfg.max_lanes = 2;
+        let mut sched = Scheduler::new(cfg, low_ram().total_ram_mb);
         let _a = sched.submit(req(r"D:\Repos\AppA", &["assembleDebug"]));
         let _b = sched.submit(req(r"D:\Repos\AppB", &["assembleDebug"]));
         let d = sched.dispatch_ready(low_ram());
         assert_eq!(d.len(), 1, "low RAM must cap active lanes to 1");
+    }
+
+    #[test]
+    fn auto_policy_uses_one_lane_on_16gb_and_two_on_32gb() {
+        let cfg = QueueConfig::default();
+        assert_eq!(cfg.max_lanes, 0);
+        assert_eq!(cfg.resolved_max_lanes(16384), 1);
+        assert_eq!(cfg.resolved_max_lanes(32768), 2);
     }
 }

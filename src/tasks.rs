@@ -121,7 +121,7 @@ fn query_gradle_tasks(wrapper: &Path, repo: &Path, java_home: &str) -> anyhow::R
         std::env::var("PATH").unwrap_or_default()
     );
     let output = Command::new(wrapper)
-        .args(["tasks", "--console=plain"])
+        .args(["-Dwindows.gradle.queue.broker=1", "tasks", "--console=plain"])
         .current_dir(repo)
         .env("JAVA_HOME", java_home)
         .env("PATH", path)

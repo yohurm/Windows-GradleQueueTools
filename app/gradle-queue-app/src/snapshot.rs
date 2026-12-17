@@ -4,8 +4,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gradle_queue::{
-    client, collect_inventory, data_root, inspect_jdk, merge_configured_home, JdkInfo, JobView,
-    LaneView, QueueConfig, SystemResources, DISPLAY_NAME,
+    client, collect_inventory, data_root, inspect_jdk, inspect_setup, merge_configured_home,
+    JdkInfo, JobView, LaneView, QueueConfig, SetupStatus, SystemResources, DISPLAY_NAME,
 };
 use serde::Serialize;
 
@@ -51,6 +51,7 @@ pub struct AppSnapshot {
     pub java_home: Option<String>,
     /// 本机扫描到的全部 JDK（设置页清单）。
     pub jdks: Vec<JdkInfo>,
+    pub setup: SetupStatus,
     pub data_root: String,
     pub identity: Identity,
 }
@@ -112,6 +113,8 @@ pub async fn load() -> Result<AppSnapshot, String> {
         (jdks, java_home)
     };
 
+    let setup = inspect_setup(config.guard_mode);
+
     Ok(AppSnapshot {
         broker_pid: broker_snap.broker_pid,
         config,
@@ -122,6 +125,7 @@ pub async fn load() -> Result<AppSnapshot, String> {
         jobs: broker_snap.jobs,
         java_home,
         jdks,
+        setup,
         data_root: data_root().display().to_string(),
         identity: identity(),
     })

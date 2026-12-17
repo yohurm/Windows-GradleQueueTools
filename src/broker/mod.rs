@@ -42,10 +42,10 @@ pub struct BrokerState {
 }
 
 impl BrokerState {
-    fn new(config: QueueConfig, shutdown_tx: watch::Sender<bool>) -> Self {
+    fn new(config: QueueConfig, total_ram_mb: u64, shutdown_tx: watch::Sender<bool>) -> Self {
         let (state_notify, _) = broadcast::channel(256);
         Self {
-            sched: Mutex::new(Scheduler::new(config)),
+            sched: Mutex::new(Scheduler::new(config, total_ram_mb)),
             cancel_senders: Mutex::new(HashMap::new()),
             log_channels: Mutex::new(HashMap::new()),
             state_notify,
@@ -151,7 +151,8 @@ pub async fn run_broker() -> anyhow::Result<()> {
     );
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-    let state = Arc::new(BrokerState::new(config, shutdown_tx));
+    let total_ram_mb = sys::query_system_resources().total_ram_mb;
+    let state = Arc::new(BrokerState::new(config, total_ram_mb, shutdown_tx));
 
     // Periodic idle auto-exit + dispatch tick (in case RAM frees up while jobs are queued).
     let idle_state = state.clone();
@@ -323,16 +324,20 @@ async fn handle_client(state: Arc<BrokerState>, pipe: NamedPipeServer) -> anyhow
                 send_msg(&mut write_half, &BrokerMessage::ok(&snap)).await?;
             }
             BrokerRequest::StopLaneDaemons { lane_id } => {
-                let (max_lanes, isolate) = {
+                let res = sys::query_system_resources();
+                let (resolved_lanes, isolate) = {
                     let s = state.sched.lock().unwrap();
-                    (s.config.max_lanes, s.config.isolate_gradle_user_home)
+                    (
+                        s.config.resolved_max_lanes(res.total_ram_mb),
+                        s.config.isolate_gradle_user_home,
+                    )
                 };
                 let targets: Vec<u32> = match lane_id {
                     Some(id) => vec![id],
-                    None => (0..max_lanes).collect(),
+                    None => (0..resolved_lanes).collect(),
                 };
                 for lid in targets {
-                    runner::stop_lane_daemons(lid, None, None, None, isolate).await;
+                    runner::stop_lane_daemons(lid, true, None, None, None, isolate).await;
                 }
                 let snap = state.snapshot();
                 send_msg(&mut write_half, &BrokerMessage::ok(&snap)).await?;
@@ -354,17 +359,26 @@ async fn handle_client(state: Arc<BrokerState>, pipe: NamedPipeServer) -> anyhow
                 send_msg(&mut write_half, &BrokerMessage::ok(&resp)).await?;
             }
             BrokerRequest::ConfigSet { patch } => {
-                let next_cfg = {
+                let guard_changed = patch.guard_mode;
+                let total_ram_mb = sys::query_system_resources().total_ram_mb;
+                let updated = {
                     let current = state.sched.lock().unwrap().config.clone();
                     let updated = current.apply_patch(patch);
                     if let Err(err) = updated.save() {
                         send_msg(&mut write_half, &BrokerMessage::err(err.to_string())).await?;
                         continue;
                     }
-                    state.sched.lock().unwrap().update_config(updated.clone());
+                    state
+                        .sched
+                        .lock()
+                        .unwrap()
+                        .update_config(updated.clone(), total_ram_mb);
                     updated
                 };
-                let _ = next_cfg;
+                if let Some(mode) = guard_changed {
+                    let _ = crate::setup::sync_guard_script(mode);
+                }
+                let _ = updated;
                 state.dispatch_ready();
                 let _ = state.state_notify.send(());
                 let snap = state.snapshot();

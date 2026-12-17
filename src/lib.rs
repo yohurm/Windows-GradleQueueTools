@@ -8,6 +8,7 @@ mod jdk_inventory;
 mod job;
 mod paths;
 mod process;
+pub mod setup;
 mod stamp;
 pub mod sys;
 mod tasks;
@@ -18,7 +19,8 @@ pub use broker::protocol::{
     SubmitRequest, SubmitResponse, WaitResult,
 };
 pub use cli::{main_cli, EXIT_STILL_RUNNING};
-pub use config::{ConfigPatch, QueueConfig, UiDensity, UiTheme};
+pub use config::{ConfigPatch, DaemonIsolation, GuardMode, QueueConfig, UiDensity, UiTheme};
+pub use setup::{apply_setup, inspect_setup, sync_guard_script, teardown_setup, SetupReport, SetupStatus};
 pub use i18n::{t, Locale};
 pub use jdk_inventory::{
     collect_inventory, inspect_jdk, merge_configured_home, resolve_java_home, scan_jdks, JdkInfo,

@@ -1,6 +1,8 @@
 export type Locale = "zh" | "en";
 export type Theme = "system" | "light" | "dark";
 export type Density = "comfortable" | "compact";
+export type DaemonIsolation = "auto" | "shared" | "perLane";
+export type GuardMode = "agentOnly" | "strict" | "off";
 export type JobWeight = "light" | "normal" | "heavy";
 export type JobState =
   | "queued"
@@ -25,6 +27,10 @@ export interface QueueConfig {
   maxBuildMinutes: number;
   /** Broker 空闲自动退出时间（秒）。 */
   brokerIdleExitSec: number;
+  /** Daemon 池隔离策略（auto / shared / perLane）。 */
+  daemonIsolation: DaemonIsolation;
+  /** Fail-Fast 防绕过守卫策略（agentOnly / strict / off）。 */
+  guardMode: GuardMode;
   /** 可选：每条车道分配独立 GRADLE_USER_HOME。 */
   isolateGradleUserHome: boolean;
   /** 本机 JAVA_HOME。只保存，不作为编译默认。 */
@@ -92,6 +98,21 @@ export interface LogsResponse {
   content: string;
 }
 
+export interface AgentSkillTarget {
+  host: string;
+  path: string;
+  hostExists: boolean;
+  installed: boolean;
+}
+
+export interface SetupStatus {
+  exePath: string;
+  guardPath: string;
+  guardInstalled: boolean;
+  guardMode: GuardMode;
+  skills: AgentSkillTarget[];
+}
+
 export interface Identity {
   displayName: string;
   version: string;
@@ -109,6 +130,7 @@ export interface AppSnapshot {
   javaHome: string | null;
   /** 本机扫描到的全部 JDK。 */
   jdks: JdkInfo[];
+  setup: SetupStatus;
   dataRoot: string;
   identity: Identity;
 }
@@ -143,17 +165,21 @@ export interface QueueSession {
   scanTasks: (projectDir: string) => Promise<TaskScan>;
   cancelAll: (ok?: string) => Promise<void>;
   stopLaneDaemons: (laneId?: number, ok?: string) => Promise<void>;
+  applySetup: (ok?: string) => Promise<void>;
+  teardownSetup: (ok?: string) => Promise<void>;
   openPath: (path: string) => Promise<void>;
   pickDirectory: (title: string) => Promise<string | null>;
 }
 
 export const emptyConfig = (): QueueConfig => ({
-  maxLanes: 2,
+  maxLanes: 0,
   weightBudget: 4,
   minFreeRamMb: 4096,
   idleTimeoutSec: 360,
   maxBuildMinutes: 30,
-  brokerIdleExitSec: 300,
+  brokerIdleExitSec: 1800,
+  daemonIsolation: "auto",
+  guardMode: "agentOnly",
   isolateGradleUserHome: false,
   javaHome: "",
   jdkRoots: ["D:\\Dev\\Env\\Java"],
@@ -168,11 +194,18 @@ export const emptySnapshot = (): AppSnapshot => ({
   config: emptyConfig(),
   resources: { totalRamMb: 0, availRamMb: 0, cpuCores: 0 },
   usedWeight: 0,
-  effectiveMaxLanes: 2,
+  effectiveMaxLanes: 1,
   lanes: [],
   jobs: [],
   javaHome: null,
   jdks: [],
+  setup: {
+    exePath: "",
+    guardPath: "",
+    guardInstalled: false,
+    guardMode: "agentOnly",
+    skills: [],
+  },
   dataRoot: "",
   identity: { displayName: "Gradle 队列", version: "0.1.0" },
 });

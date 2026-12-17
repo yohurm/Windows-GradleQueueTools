@@ -27,6 +27,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::lanes_cancel_all,
             commands::lanes_stop_daemons,
             commands::config_set,
+            commands::setup_apply,
+            commands::setup_teardown,
             commands::system_open_path,
         ])
         .run(tauri::generate_context!())?;

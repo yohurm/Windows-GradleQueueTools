@@ -1,10 +1,11 @@
 use crate::broker;
 use crate::broker::protocol::{JobState, JobWeight};
 use crate::client;
-use crate::config::{ConfigPatch, QueueConfig};
+use crate::config::{ConfigPatch, DaemonIsolation, GuardMode, QueueConfig};
 use crate::console::ensure_utf8_console;
 use crate::i18n::{self, Locale};
 use crate::paths;
+use crate::setup;
 use clap::{Parser, Subcommand};
 use std::io::Write;
 use std::path::PathBuf;
@@ -91,9 +92,16 @@ enum Commands {
         #[arg(long)]
         lane: Option<u32>,
     },
+    /// One-click local integration: sync Skills to all installed Agents, install Fail-Fast guard, clean legacy files
+    Setup {
+        #[arg(long = "guard-mode", help = "agentOnly (default) | strict | off")]
+        guard_mode: Option<String>,
+    },
+    /// Remove Fail-Fast guard and all synced Agent Skills
+    Teardown,
     /// View or update configuration (hot-reloads into running broker)
     Config {
-        #[arg(long = "max-lanes")]
+        #[arg(long = "max-lanes", help = "0 = auto (1 on <=20GB RAM, 2 on >20GB), or 1..8")]
         max_lanes: Option<u32>,
         #[arg(long = "weight-budget")]
         weight_budget: Option<u32>,
@@ -103,6 +111,10 @@ enum Commands {
         idle_timeout_sec: Option<u64>,
         #[arg(long = "max-build-minutes")]
         max_build_minutes: Option<u32>,
+        #[arg(long = "daemon-isolation", help = "auto | shared | perLane")]
+        daemon_isolation: Option<String>,
+        #[arg(long = "guard-mode", help = "agentOnly | strict | off")]
+        guard_mode: Option<String>,
         #[arg(long = "isolate-gradle-user-home")]
         isolate_gradle_user_home: Option<String>,
         #[arg(long = "java-home")]
@@ -401,18 +413,43 @@ async fn dispatch(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
             );
             Ok(0)
         }
+        Commands::Setup { guard_mode } => {
+            let mut cfg = QueueConfig::load()?;
+            let mode = guard_mode
+                .as_deref()
+                .and_then(GuardMode::parse)
+                .unwrap_or(cfg.guard_mode);
+            if mode != cfg.guard_mode {
+                cfg.guard_mode = mode;
+                cfg.save()?;
+            }
+            let report = setup::apply_setup(mode)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(0)
+        }
+        Commands::Teardown => {
+            let mut cfg = QueueConfig::load()?;
+            cfg.guard_mode = GuardMode::Off;
+            cfg.save()?;
+            let status = setup::teardown_setup()?;
+            println!("{}", serde_json::to_string_pretty(&status)?);
+            Ok(0)
+        }
         Commands::Config {
             max_lanes,
             weight_budget,
             min_free_ram_mb,
             idle_timeout_sec,
             max_build_minutes,
+            daemon_isolation,
+            guard_mode,
             isolate_gradle_user_home,
             java_home,
             jdk_root,
             scan_well_known,
             set_locale,
         } => {
+            let parsed_guard = guard_mode.as_deref().and_then(GuardMode::parse);
             let patch = ConfigPatch {
                 max_lanes,
                 weight_budget,
@@ -420,6 +457,8 @@ async fn dispatch(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                 idle_timeout_sec,
                 max_build_minutes,
                 broker_idle_exit_sec: None,
+                daemon_isolation: daemon_isolation.as_deref().and_then(DaemonIsolation::parse),
+                guard_mode: parsed_guard,
                 isolate_gradle_user_home: isolate_gradle_user_home
                     .as_deref()
                     .map(parse_bool_flag),
@@ -438,6 +477,8 @@ async fn dispatch(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                 || patch.min_free_ram_mb.is_some()
                 || patch.idle_timeout_sec.is_some()
                 || patch.max_build_minutes.is_some()
+                || patch.daemon_isolation.is_some()
+                || patch.guard_mode.is_some()
                 || patch.isolate_gradle_user_home.is_some()
                 || patch.java_home.is_some()
                 || patch.jdk_roots.is_some()
@@ -453,6 +494,9 @@ async fn dispatch(cli: Cli, locale: Locale) -> anyhow::Result<i32> {
                     let current = QueueConfig::load()?;
                     let updated = current.apply_patch(patch);
                     updated.save()?;
+                    if let Some(m) = parsed_guard {
+                        let _ = setup::sync_guard_script(m);
+                    }
                     i18n::log(updated.locale, "config_saved", "");
                     updated
                 }

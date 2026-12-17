@@ -1,10 +1,12 @@
 {
-  "maxLanes": 2,
+  "maxLanes": 0,
   "weightBudget": 4,
   "minFreeRamMb": 4096,
   "idleTimeoutSec": 360,
   "maxBuildMinutes": 30,
-  "brokerIdleExitSec": 300,
+  "brokerIdleExitSec": 1800,
+  "daemonIsolation": "auto",
+  "guardMode": "agentOnly",
   "isolateGradleUserHome": false,
   "javaHome": "",
   "jdkRoots": [
