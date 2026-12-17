@@ -15,7 +15,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const DETACHED_PROCESS: u32 = 0x00000008;
 const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x01000000;
 const ERROR_FILE_NOT_FOUND: i32 = 2;
 const ERROR_ACCESS_DENIED: i32 = 5;
@@ -49,20 +48,23 @@ pub async fn connect_or_spawn() -> anyhow::Result<NamedPipeClient> {
 
 fn spawn_broker_process() -> anyhow::Result<()> {
     let exe = paths::strip_unc(std::env::current_exe()?);
-    // Tier 1: Direct Win32 breakaway from caller's Job Object (zero overhead).
+    // Tier 1: Direct Win32 breakaway from caller's Job Object.
+    // IMPORTANT: Never combine CREATE_NO_WINDOW with DETACHED_PROCESS — Win32 ignores
+    // CREATE_NO_WINDOW when DETACHED_PROCESS is also set.
     let res = Command::new(&exe)
         .arg("broker")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB)
         .spawn();
     match res {
         Ok(_) => Ok(()),
         Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED) => {
             // Tier 2: Caller is inside a restrictive Job Object (e.g. AI Agent shell runner
-            // without JOB_OBJECT_LIMIT_BREAKAWAY_OK). Spawn via WMI Win32_Process.Create so
-            // WmiPrvSE.exe launches the Broker completely outside the caller's Job Object tree.
+            // without JOB_OBJECT_LIMIT_BREAKAWAY_OK). Spawn via WMI Win32_Process.Create with
+            // explicit hidden startup info (ShowWindow=0, CreateFlags=CREATE_NO_WINDOW) so
+            // WmiPrvSE.exe launches the Broker outside the Job Object with ZERO console window.
             if spawn_broker_via_wmi(&exe) {
                 return Ok(());
             }
@@ -72,7 +74,7 @@ fn spawn_broker_process() -> anyhow::Result<()> {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+                .creation_flags(CREATE_NO_WINDOW)
                 .spawn()?;
             Ok(())
         }
@@ -84,7 +86,10 @@ fn spawn_broker_via_wmi(exe: &Path) -> bool {
     let cmd_line = format!("\"{}\" broker", exe.display());
     let escaped = cmd_line.replace('\'', "''");
     let script = format!(
-        "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{ CommandLine = '{escaped}' }}; \
+        "$si = New-CimInstance -CimClass (Get-CimClass Win32_ProcessStartup) \
+         -Property @{{ ShowWindow = [uint16]0; CreateFlags = [uint32]0x08000000 }} -ClientOnly; \
+         $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create \
+         -Arguments @{{ CommandLine = '{escaped}'; ProcessStartupInformation = $si }}; \
          if ($r.ReturnValue -eq 0) {{ exit 0 }} else {{ exit 1 }}"
     );
     Command::new("powershell.exe")
