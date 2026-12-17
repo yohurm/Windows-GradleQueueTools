@@ -317,6 +317,7 @@ pub async fn run_job(
             state.finish_job(&job_id, final_state, Some(code), workspace_mutated, None);
         }
         Outcome::Exited(Err(err)) => {
+            job_guard.terminate();
             drop(job_guard);
             state.finish_job(
                 &job_id,
@@ -349,7 +350,8 @@ pub async fn run_job(
                 &format!("\n[GradleQueue] Draining lane {lane_id}: {reason}\n"),
             );
 
-            // 1. Kill wrapper tree immediately via JobObject Drop.
+            // 1. Explicitly terminate the Job Object (wrapper + active build tree) on abnormal abort.
+            job_guard.terminate();
             drop(job_guard);
             let _ = child.wait().await;
             if let Some(t) = stdout_task {

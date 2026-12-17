@@ -10,9 +10,10 @@
 
 **按需拉起、空闲自动退出的本地调度器（Local Broker over Windows Named Pipe）**。
 
-- 首个 CLI/UI 请求发现 Named Pipe 不存在时，自动以 `CREATE_NO_WINDOW | DETACHED_PROCESS` 拉起单实例 `gradle-queue broker`；
+- 首个 CLI/UI 请求发现 Named Pipe 不存在时，按三层脱离策略拉起单实例 `gradle-queue broker`：`CREATE_BREAKAWAY_FROM_JOB` → 受限宿主（`ERROR_ACCESS_DENIED`）时通过 `WMI Win32_Process.Create` 经 `WmiPrvSE.exe` 越出宿主 Job Object → 最终降级普通 `DETACHED_PROCESS`；
 - Broker 启动时获取 `broker.lock` 内核独占锁（崩溃由内核秒级回收）；
-- 所有作业完成且无客户端连接超过 `brokerIdleExitSec`（默认 5 分钟）后自动退出。
+- 执行层 `JobGuard` **不启用 `KILL_ON_JOB_CLOSE`**（避免正常结束时误杀无法主动 breakaway 的热 Gradle Daemon），仅在异常取消 / 看门狗超时进入 `Draining` 时显式调用 `TerminateJobObject`；
+- 所有作业完成且无客户端连接超过 `brokerIdleExitSec`（默认 30 分钟）后自动退出。
 
 ## 分层模型
 

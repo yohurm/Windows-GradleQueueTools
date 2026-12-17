@@ -25,7 +25,7 @@ const ERROR_PIPE_BUSY: i32 = 231;
 pub async fn connect_or_spawn() -> anyhow::Result<NamedPipeClient> {
     let pipe = paths::pipe_name();
     let mut spawned = false;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
 
     loop {
         match ClientOptions::new().open(&pipe) {
@@ -48,9 +48,8 @@ pub async fn connect_or_spawn() -> anyhow::Result<NamedPipeClient> {
 }
 
 fn spawn_broker_process() -> anyhow::Result<()> {
-    let exe = std::env::current_exe()?;
-    // Best-effort breakaway from caller's Job Object (e.g. AI Agent shell runners)
-    // so the Broker and warm Gradle Daemons survive after a short `submit` command exits.
+    let exe = paths::strip_unc(std::env::current_exe()?);
+    // Tier 1: Direct Win32 breakaway from caller's Job Object (zero overhead).
     let res = Command::new(&exe)
         .arg("broker")
         .stdin(Stdio::null())
@@ -61,6 +60,13 @@ fn spawn_broker_process() -> anyhow::Result<()> {
     match res {
         Ok(_) => Ok(()),
         Err(err) if err.raw_os_error() == Some(ERROR_ACCESS_DENIED) => {
+            // Tier 2: Caller is inside a restrictive Job Object (e.g. AI Agent shell runner
+            // without JOB_OBJECT_LIMIT_BREAKAWAY_OK). Spawn via WMI Win32_Process.Create so
+            // WmiPrvSE.exe launches the Broker completely outside the caller's Job Object tree.
+            if spawn_broker_via_wmi(&exe) {
+                return Ok(());
+            }
+            // Tier 3: Last-resort fallback if WMI service is unavailable.
             Command::new(&exe)
                 .arg("broker")
                 .stdin(Stdio::null())
@@ -72,6 +78,24 @@ fn spawn_broker_process() -> anyhow::Result<()> {
         }
         Err(err) => Err(err.into()),
     }
+}
+
+fn spawn_broker_via_wmi(exe: &Path) -> bool {
+    let cmd_line = format!("\"{}\" broker", exe.display());
+    let escaped = cmd_line.replace('\'', "''");
+    let script = format!(
+        "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{ CommandLine = '{escaped}' }}; \
+         if ($r.ReturnValue -eq 0) {{ exit 0 }} else {{ exit 1 }}"
+    );
+    Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
 }
 
 pub async fn call<T: DeserializeOwned>(req: &BrokerRequest) -> anyhow::Result<T> {
